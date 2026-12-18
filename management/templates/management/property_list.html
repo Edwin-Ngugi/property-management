@@ -117,7 +117,7 @@
                             <div class="unit-types-section">
                                 <span class="section-label">Space Types</span>
                                 <ul class="type-list">
-                                    {% for t in prop.get_unit_types_summary %}
+                                    {% for t in prop.unit_types_summary_data %}
                                         <li>
                                             <span class="dot">●</span>
                                             <span class="type-name">{{ t.label }}</span>
@@ -133,8 +133,8 @@
                                 <div class="rent-info">
                                     <span class="rent-label">Monthly Rent From</span>
                                     <span class="rent-value">
-                                        {% if prop.min_rent %}
-                                            KSh {{ prop.min_rent|floatformat:"0" }}
+                                        {% if prop.display_min_rent %}
+                                            KSh {{ prop.display_min_rent|floatformat:"0" }}
                                         {% else %}
                                             N/A
                                         {% endif %}
@@ -156,6 +156,5 @@
     </main>
 </div>
 
-<script src="{% static 'js/properties.js' %}"></script>
 </body>
 </html>
