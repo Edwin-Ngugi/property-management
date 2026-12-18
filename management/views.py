@@ -425,12 +425,66 @@ def management_dashboard(request):
 
 @management_access_required
 def management_properties(request):
-    properties = (
+    search_query = (request.GET.get("search") or "").strip()
+
+    properties_qs = (
         get_accessible_properties(request)
-        .annotate(unit_count=Count("units"))
+        .annotate(unit_count=Count("units", distinct=True))
+        .prefetch_related("units")
         .order_by("name")
     )
-    return render(request, "management/property_list.html", {"properties": properties})
+
+    if search_query:
+        properties_qs = properties_qs.filter(
+            Q(name__icontains=search_query)
+            | Q(city__icontains=search_query)
+            | Q(address__icontains=search_query)
+        )
+
+    unit_type_choices = (
+        dict(Unit.UnitType.choices)
+        if hasattr(Unit, "UnitType") and hasattr(Unit.UnitType, "choices")
+        else {}
+    )
+
+    properties = list(properties_qs)
+    total_potential_income = Decimal("0.00")
+
+    for prop in properties:
+        units = list(prop.units.all())
+        rents = [
+            u.monthly_rent
+            for u in units
+            if getattr(u, "monthly_rent", None) is not None
+        ]
+        prop.min_rent = min(rents) if rents else None
+        total_potential_income += sum(rents, Decimal("0.00"))
+
+        if not hasattr(prop, "get_unit_types_summary"):
+            counts = {}
+            for u in units:
+                key = getattr(u, "unit_type", None) or "STANDARD"
+                counts[key] = counts.get(key, 0) + 1
+            prop.unit_types_summary = [
+                {
+                    "label": unit_type_choices.get(
+                        code, str(code).replace("_", " ").title()
+                    ),
+                    "count": count,
+                }
+                for code, count in sorted(counts.items(), key=lambda item: str(item[0]))
+            ]
+
+    return render(
+        request,
+        "management/property_list.html",
+        {
+            "properties": properties,
+            "total_properties": len(properties),
+            "total_potential_income": total_potential_income,
+            "search_query": search_query,
+        },
+    )
 
 
 @management_access_required
