@@ -423,6 +423,11 @@ def management_dashboard(request):
 # =========================================================
 
 
+from decimal import Decimal
+from django.db.models import Count, Q
+from django.shortcuts import render
+
+
 @management_access_required
 def management_properties(request):
     search_query = (request.GET.get("search") or "").strip()
@@ -441,12 +446,7 @@ def management_properties(request):
             | Q(address__icontains=search_query)
         )
 
-    unit_type_choices = (
-        dict(Unit.UnitType.choices)
-        if hasattr(Unit, "UnitType") and hasattr(Unit.UnitType, "choices")
-        else {}
-    )
-
+    unit_type_choices = dict(UnitType.choices)
     properties = list(properties_qs)
     total_potential_income = Decimal("0.00")
 
@@ -457,23 +457,26 @@ def management_properties(request):
             for u in units
             if getattr(u, "monthly_rent", None) is not None
         ]
-        prop.min_rent = min(rents) if rents else None
+        prop.display_min_rent = min(rents) if rents else None
         total_potential_income += sum(rents, Decimal("0.00"))
 
-        if not hasattr(prop, "get_unit_types_summary"):
-            counts = {}
-            for u in units:
-                key = getattr(u, "unit_type", None) or "STANDARD"
-                counts[key] = counts.get(key, 0) + 1
-            prop.unit_types_summary = [
-                {
-                    "label": unit_type_choices.get(
-                        code, str(code).replace("_", " ").title()
-                    ),
-                    "count": count,
-                }
-                for code, count in sorted(counts.items(), key=lambda item: str(item[0]))
-            ]
+        counts = {}
+        for u in units:
+            code = getattr(u, "unit_type", None) or "OTHER"
+            counts[code] = counts.get(code, 0) + 1
+
+        prop.unit_types_summary_data = [
+            {
+                "unit_type": code,
+                "label": unit_type_choices.get(
+                    code, str(code).replace("_", " ").title()
+                ),
+                "count": count,
+            }
+            for code, count in sorted(
+                counts.items(), key=lambda item: item[1], reverse=True
+            )
+        ]
 
     return render(
         request,
