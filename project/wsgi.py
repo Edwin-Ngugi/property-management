@@ -10,7 +10,9 @@ https://docs.djangoproject.com/en/6.1/howto/deployment/wsgi/
 import os
 
 from django.core.wsgi import get_wsgi_application
+from whitenoise import WhiteNoise
 
-os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'project.settings')
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "project.settings")
 
-application = get_wsgi_application()
+_django_app = get_wsgi_application()
+application = WhiteNoise(_django_app, root=os.environ.get("STATIC_ROOT"))

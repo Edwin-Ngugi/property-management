@@ -46,7 +46,7 @@ ALLOWED_HOSTS = _env_list(
     [
         "127.0.0.1",
         "localhost",
-        "propertypro.melvexbusinesssolutions.com",
+        "propertymanagement.melvexbusinesssolutions.com",
     ],
 )
 
@@ -55,7 +55,7 @@ CSRF_TRUSTED_ORIGINS = _env_list(
     [
         "http://127.0.0.1:8000",
         "http://localhost:8000",
-        "https://propertypro.melvexbusinesssolutions.com",
+        "https://propertymanagement.melvexbusinesssolutions.com",
     ],
 )
 
@@ -88,6 +88,7 @@ LOGOUT_REDIRECT_URL = "/tenant/login/"
 MIDDLEWARE = [
     "project.middleware.PortalCookieIsolationMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -162,6 +163,15 @@ USE_TZ = True
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "static"]
+
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+    },
+}
 
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
