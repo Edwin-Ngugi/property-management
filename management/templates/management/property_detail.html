@@ -35,71 +35,7 @@
             background: #115e59;
             border-color: #115e59;
         }
-        .mpesa-config-section {
-            margin: 1.5rem 0;
-            padding: 1.5rem;
-            background: #fff;
-            border: 1px solid #e2e8f0;
-            border-radius: 10px;
-        }
-        .mpesa-config-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            gap: 1rem;
-            flex-wrap: wrap;
-            margin-bottom: 1rem;
-        }
-        .mpesa-config-header h3 { margin: 0 0 .35rem; color: #0f172a; }
-        .mpesa-config-header p { margin: 0; color: #64748b; font-size: .9rem; }
-        .mpesa-header-actions {
-            display: flex;
-            align-items: center;
-            gap: .75rem;
-            flex-wrap: wrap;
-        }
-        .mpesa-status {
-            display: inline-flex;
-            align-items: center;
-            padding: .35rem .7rem;
-            border-radius: 999px;
-            background: #f1f5f9;
-            color: #475569;
-            font-size: .8rem;
-            font-weight: 700;
-        }
-        .mpesa-status.is-active { background: #dcfce7; color: #166534; }
-        .mpesa-status.is-inactive { background: #fee2e2; color: #991b1b; }
-        .mpesa-readonly-grid {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 1rem;
-        }
-        .mpesa-readonly-item {
-            display: flex;
-            flex-direction: column;
-            gap: .35rem;
-            padding: .85rem 1rem;
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
-            border-radius: 8px;
-        }
-        .mpesa-readonly-item.full-width { grid-column: 1 / -1; }
-        .mpesa-readonly-label {
-            color: #64748b;
-            font-size: .78rem;
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: .03em;
-        }
-        .mpesa-readonly-value {
-            color: #0f172a;
-            font-size: .95rem;
-            font-weight: 600;
-            word-break: break-word;
-        }
-        .mpesa-help { color: #64748b; font-size: .82rem; line-height: 1.45; margin-top: .9rem; }
-        .mpesa-monitor-link {
+        .action-link {
             display: inline-flex;
             align-items: center;
             gap: .4rem;
@@ -113,17 +49,9 @@
             border: 1px solid #2563eb;
             transition: background-color 0.15s ease;
         }
-        .mpesa-monitor-link:hover {
+        .action-link:hover {
             background: #1d4ed8;
             border-color: #1d4ed8;
-        }
-        .mpesa-message { margin-top: .9rem; font-size: .88rem; color: #475569; }
-        .mpesa-message:empty { display: none; }
-        .mpesa-message.error { color: #b91c1c; }
-
-        @media (max-width: 640px) {
-            .mpesa-readonly-grid { grid-template-columns: 1fr; }
-            .mpesa-readonly-item.full-width { grid-column: auto; }
         }
     </style>
 </head>
@@ -213,7 +141,7 @@
                                 💧 Record Water Readings
                             </a>
                         {% endif %}
-                        <a href="{% url 'property-analysis-detail' property.pk %}" class="mpesa-monitor-link">
+                        <a href="{% url 'property-analysis-detail' property.pk %}" class="action-link">
                             Financial Analysis
                         </a>
                         <div class="summary-pills">
@@ -221,54 +149,6 @@
                         </div>
                     </div>
                 </div>
-
-                <!-- Read-only M-Pesa Payment Instructions -->
-                <section class="mpesa-config-section" aria-labelledby="mpesa-config-title">
-                    <div class="mpesa-config-header">
-                        <div>
-                            <h3 id="mpesa-config-title">M-Pesa Payment Instructions</h3>
-                            <p>Read-only rent collection details for this property. Only administrators can modify M-Pesa settings.</p>
-                        </div>
-                        <div class="mpesa-header-actions">
-                            <span id="mpesa-config-status" class="mpesa-status">Checking configuration…</span>
-                            <a href="{% url 'management-invoices-list' %}?property={{ property.id }}" class="mpesa-monitor-link">
-                                Manage Rent Payments →
-                            </a>
-                        </div>
-                    </div>
-
-                    <div id="mpesa-readonly-container" class="mpesa-readonly-grid" data-property-id="{{ property.id }}" hidden>
-                        <div class="mpesa-readonly-item">
-                            <span class="mpesa-readonly-label">Payment Method</span>
-                            <span id="mpesa-ro-account-type" class="mpesa-readonly-value">—</span>
-                        </div>
-
-                        <div class="mpesa-readonly-item">
-                            <span class="mpesa-readonly-label">Environment</span>
-                            <span id="mpesa-ro-environment" class="mpesa-readonly-value">—</span>
-                        </div>
-
-                        <div class="mpesa-readonly-item">
-                            <span class="mpesa-readonly-label">Business Shortcode</span>
-                            <span id="mpesa-ro-shortcode" class="mpesa-readonly-value">—</span>
-                        </div>
-
-                        <div class="mpesa-readonly-item" id="mpesa-ro-till-card" hidden>
-                            <span class="mpesa-readonly-label">Till Number</span>
-                            <span id="mpesa-ro-till-number" class="mpesa-readonly-value">—</span>
-                        </div>
-
-                        <div class="mpesa-readonly-item full-width">
-                            <span class="mpesa-readonly-label">Tenant Account Reference Format</span>
-                            <span class="mpesa-readonly-value">Invoice Number (e.g. INV-000001)</span>
-                        </div>
-                    </div>
-
-                    <div id="mpesa-config-message" class="mpesa-message" role="status" aria-live="polite"></div>
-                    <p class="mpesa-help">
-                        Need to update the PayBill/Till number, Daraja environment, or API credentials? Contact a system administrator.
-                    </p>
-                </section>
 
                 <!-- Unit Types Overview Grid -->
                 <div class="unit-summary-box">
@@ -328,80 +208,6 @@
     </main>
 </div>
 
-<script>
-(function () {
-    const container = document.getElementById("mpesa-readonly-container");
-    if (!container) return;
-
-    const propertyId = container.dataset.propertyId;
-    const endpoint = `/api/properties/${propertyId}/mpesa-config/`;
-    const statusBadge = document.getElementById("mpesa-config-status");
-    const message = document.getElementById("mpesa-config-message");
-    const tillCard = document.getElementById("mpesa-ro-till-card");
-
-    function apiHeaders() {
-        const headers = {};
-        const token = localStorage.getItem("access_token") ||
-                      localStorage.getItem("token") ||
-                      sessionStorage.getItem("access_token") ||
-                      sessionStorage.getItem("token");
-        if (token) headers["Authorization"] = `Bearer ${token}`;
-        return headers;
-    }
-
-    function showMessage(text, type) {
-        message.textContent = text;
-        message.className = `mpesa-message ${type || ""}`;
-    }
-
-    async function loadReadonlyConfiguration() {
-        try {
-            const response = await fetch(endpoint, {
-                method: "GET",
-                headers: apiHeaders(),
-                credentials: "same-origin"
-            });
-
-            if (response.status === 404) {
-                container.hidden = true;
-                statusBadge.textContent = "Not configured";
-                statusBadge.className = "mpesa-status";
-                showMessage("No M-Pesa payment account has been configured for this property yet.", "");
-                return;
-            }
-
-            if (!response.ok) {
-                throw new Error(`Unable to load payment details (${response.status}).`);
-            }
-
-            const data = await response.json();
-            const isTill = data.account_type === "TILL";
-
-            document.getElementById("mpesa-ro-account-type").textContent =
-                isTill ? "Till / Buy Goods" : "PayBill";
-            document.getElementById("mpesa-ro-environment").textContent =
-                data.environment === "PRODUCTION" ? "Production (Live)" : "Sandbox (Testing)";
-            document.getElementById("mpesa-ro-shortcode").textContent =
-                data.business_shortcode || "—";
-
-            tillCard.hidden = !isTill;
-            document.getElementById("mpesa-ro-till-number").textContent =
-                data.till_number || "—";
-
-            statusBadge.textContent = data.is_active ? "Active" : "Disabled";
-            statusBadge.className = data.is_active ? "mpesa-status is-active" : "mpesa-status is-inactive";
-            container.hidden = false;
-            showMessage("", "");
-        } catch (error) {
-            container.hidden = true;
-            statusBadge.textContent = "Unavailable";
-            showMessage(error.message, "error");
-        }
-    }
-
-    loadReadonlyConfiguration();
-})();
-</script>
-
 </body>
 </html>
+```[cite: 7]
