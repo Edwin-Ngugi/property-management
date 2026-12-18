@@ -1,0 +1,435 @@
+{% load static %}
+
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tenant Dashboard | PropertyPro</title>
+    <link rel="stylesheet" href="{% static 'tenants/css/dashboard.css' %}">
+</head>
+
+<body>
+
+<div class="dashboard">
+
+    <div class="sidebar-backdrop" id="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar" id="sidebar" aria-label="Tenant navigation">
+        <div class="logo">
+            <div class="logo-icon">PP</div>
+            <div class="logo-text">
+                <h2>PropertyPro</h2>
+                <span>Tenant Portal</span>
+            </div>
+            <button type="button" class="sidebar-close" id="sidebar-close" aria-label="Close navigation menu">
+                &times;
+            </button>
+        </div>
+
+        <nav class="navigation">
+            <a href="{% url 'tenant-dashboard-page' %}" class="nav-item active" title="Dashboard">
+                <span class="icon" aria-hidden="true">▣</span>
+                <span class="nav-label">Dashboard</span>
+            </a>
+            <a href="/tenant/lease/" class="nav-item" title="My Lease">
+                <span class="icon" aria-hidden="true">▤</span>
+                <span class="nav-label">My Lease</span>
+            </a>
+            <a href="/tenant/payments/" class="nav-item" title="Payment History">
+                <span class="icon" aria-hidden="true">₿</span>
+                <span class="nav-label">Payment History</span>
+            </a>
+            <a href="/tenant/maintenance/" class="nav-item" title="Maintenance">
+                <span class="icon" aria-hidden="true">🔧</span>
+                <span class="nav-label">Maintenance</span>
+            </a>
+        </nav>
+
+        <div class="sidebar-bottom">
+            <a href="/settings/" class="nav-item" title="Settings">
+                <span class="icon" aria-hidden="true">⚙</span>
+                <span class="nav-label">Settings</span>
+            </a>
+            
+            <form method="POST" action="{% url 'tenant-logout' %}" class="logout-form">
+                {% csrf_token %}
+                <button type="submit" class="nav-item logout" title="Logout">
+                    <span class="icon" aria-hidden="true">↪</span>
+                    <span class="nav-label">Logout</span>
+                </button>
+            </form>
+
+        </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="main-content">
+
+        <!-- TOPBAR -->
+        <header class="topbar">
+            <div class="topbar-left">
+                <button
+                    type="button"
+                    class="menu-toggle"
+                    id="menu-toggle"
+                    aria-label="Open navigation menu"
+                    aria-controls="sidebar"
+                    aria-expanded="false"
+                >
+                    ☰
+                </button>
+                <div>
+                    <h1>Tenant Dashboard</h1>
+                    <p>Manage your tenancy, invoices, and maintenance</p>
+                </div>
+            </div>
+
+            <div class="user-section">
+                <!-- NOTIFICATION WRAPPER -->
+                <div class="notification-wrapper">
+                    <button
+                        type="button"
+                        class="notification-btn"
+                        id="notification-bell"
+                        aria-label="Notifications"
+                        aria-expanded="false"
+                        aria-controls="notification-dropdown"
+                    >
+                        <span aria-hidden="true">🔔</span>
+                        <span class="notification-badge" id="notification-badge">0</span>
+                    </button>
+
+                    <div class="notification-dropdown" id="notification-dropdown" role="region" aria-label="Notifications list">
+                        <div class="notification-header">
+                            <span>Notifications</span>
+                        </div>
+                        <div class="notification-list" id="notification-list">
+                            <div class="no-notifications">Loading reminders...</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="user-info">
+                    <strong id="topbar-username">{{ request.user.get_full_name|default:request.user.username }}</strong>
+                    <span>Tenant</span>
+                </div>
+
+                <div class="avatar" id="user-avatar">
+                    {{ request.user.first_name|default:request.user.username|first|upper }}
+                </div>
+            </div>
+        </header>
+
+        <!-- WELCOME SECTION -->
+        <section class="welcome-section">
+            <div>
+                <h2>
+                    Welcome back,
+                    <span id="tenant-name">
+                        {{ request.user.get_full_name|default:request.user.username }}
+                    </span>
+                </h2>
+                <p>Here's an overview of your active tenancy and billing status.</p>
+            </div>
+
+            <div class="welcome-actions">
+                <a href="/tenant/maintenance/report/" class="secondary-button">
+                    + Report Issue
+                </a>
+                <button type="button" id="btn-pay-now" class="primary-button">
+                    Make Payment
+                </button>
+            </div>
+        </section>
+
+        <!-- SUMMARY CARDS -->
+        <section class="summary-cards">
+            <div class="summary-card">
+                <div class="summary-icon rent-icon">KSh</div>
+                <div class="summary-meta">
+                    <span>Monthly Rent</span>
+                    <strong id="monthly-rent">KSh 0.00</strong>
+                </div>
+            </div>
+
+            <div class="summary-card highlight-danger">
+                <div class="summary-icon balance-icon">!</div>
+                <div class="summary-meta">
+                    <span>Outstanding Balance</span>
+                    <strong id="outstanding-balance">KSh 0.00</strong>
+                </div>
+            </div>
+
+            <div class="summary-card">
+                <div class="summary-icon paid-icon">✓</div>
+                <div class="summary-meta">
+                    <span>Total Paid</span>
+                    <strong id="total-paid">KSh 0.00</strong>
+                </div>
+            </div>
+
+            <div class="summary-card">
+                <div class="summary-icon invoice-icon">#</div>
+                <div class="summary-meta">
+                    <span>Invoices</span>
+                    <strong id="invoice-count">0</strong>
+                </div>
+            </div>
+        </section>
+
+        <!-- MAIN GRID -->
+        <section class="dashboard-grid">
+
+            <!-- PROPERTY INFORMATION + QUICK ACTIONS -->
+            <div class="panel property-panel">
+                <div class="panel-header">
+                    <div>
+                        <h2>My Property</h2>
+                        <p>Your current rental unit details</p>
+                    </div>
+                </div>
+
+                <div class="property-details">
+                    <div class="detail-item">
+                        <span>Property</span>
+                        <strong id="property-name">-</strong>
+                    </div>
+                    <div class="detail-item">
+                        <span>Address</span>
+                        <strong id="property-address">-</strong>
+                    </div>
+                    <div class="detail-item">
+                        <span>City</span>
+                        <strong id="property-city">-</strong>
+                    </div>
+                    <div class="detail-item">
+                        <span>Unit</span>
+                        <strong id="unit-number">-</strong>
+                    </div>
+                    <div class="detail-item">
+                        <span>Unit Type</span>
+                        <strong id="unit-type">-</strong>
+                    </div>
+                    <div class="detail-item">
+                        <span>Floor</span>
+                        <strong id="unit-floor">-</strong>
+                    </div>
+                </div>
+
+                <div class="quick-actions-footer">
+                    <span class="quick-actions-label">Quick Services</span>
+                    <div class="quick-actions-grid">
+                        <a href="/tenant/maintenance/" class="quick-action-chip">
+                            🔧 Maintenance Requests
+                        </a>
+                        <a href="/tenant/payments/" class="quick-action-chip">
+                            ₿ Payment History
+                        </a>
+                        <a href="{% url 'tenant-request-vacate-page' %}" class="quick-action-chip danger-chip">
+                            🚪 Request Vacation
+                        </a>
+                    </div>
+                </div>
+            </div>
+
+            <!-- CURRENT INVOICE -->
+            <div class="panel invoice-panel">
+                <div class="panel-header">
+                    <div>
+                        <h2>Current Invoice</h2>
+                        <p>Your latest outstanding invoice</p>
+                    </div>
+                </div>
+
+                <div id="invoice-content">
+                    <div class="invoice-row">
+                        <span>Invoice</span>
+                        <strong id="invoice-number">-</strong>
+                    </div>
+                    <div class="invoice-row">
+                        <span>Billing Month</span>
+                        <strong id="billing-month">-</strong>
+                    </div>
+                    <div class="invoice-row">
+                        <span>Amount Due</span>
+                        <strong id="invoice-amount">KSh 0.00</strong>
+                    </div>
+                    <div class="invoice-row">
+                        <span>Amount Paid</span>
+                        <strong id="invoice-paid">KSh 0.00</strong>
+                    </div>
+                    <div class="invoice-row balance-highlight">
+                        <span>Balance</span>
+                        <strong id="invoice-balance">KSh 0.00</strong>
+                    </div>
+                    <div class="invoice-row">
+                        <span>Status</span>
+                        <span id="invoice-status" class="status unpaid">Unpaid</span>
+                    </div>
+
+                    <button type="button" id="pay-invoice-btn" class="pay-button">
+                        Pay Invoice Now
+                    </button>
+                </div>
+
+                <div id="no-invoice" class="no-invoice" style="display: none;">
+                    <div class="no-invoice-icon">✓</div>
+                    <strong>You're all caught up</strong>
+                    <p>You currently have no outstanding invoices.</p>
+                </div>
+            </div>
+
+        </section>
+
+
+    </main>
+
+</div>
+
+<script src="{% static 'tenants/js/dashboard.js' %}"></script>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const bell = document.getElementById("notification-bell");
+    const dropdown = document.getElementById("notification-dropdown");
+    const badge = document.getElementById("notification-badge");
+    const list = document.getElementById("notification-list");
+
+    const menuToggle = document.getElementById("menu-toggle");
+    const sidebar = document.getElementById("sidebar");
+    const sidebarClose = document.getElementById("sidebar-close");
+    const backdrop = document.getElementById("sidebar-backdrop");
+
+    function setSidebarOpen(open) {
+        if (!sidebar || !backdrop || !menuToggle) return;
+        sidebar.classList.toggle("open", open);
+        backdrop.classList.toggle("active", open);
+        menuToggle.setAttribute("aria-expanded", open ? "true" : "false");
+        document.body.classList.toggle("drawer-open", open);
+    }
+
+    if (menuToggle) {
+        menuToggle.addEventListener("click", function (e) {
+            e.stopPropagation();
+            setSidebarOpen(!sidebar.classList.contains("open"));
+        });
+    }
+
+    if (sidebarClose) {
+        sidebarClose.addEventListener("click", function () {
+            setSidebarOpen(false);
+        });
+    }
+
+    if (backdrop) {
+        backdrop.addEventListener("click", function () {
+            setSidebarOpen(false);
+        });
+    }
+
+    document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+            setSidebarOpen(false);
+            if (dropdown) {
+                dropdown.classList.remove("active");
+                bell.setAttribute("aria-expanded", "false");
+            }
+        }
+    });
+
+    if (bell && dropdown) {
+        bell.addEventListener("click", function (e) {
+            e.stopPropagation();
+            const isOpen = dropdown.classList.toggle("active");
+            bell.setAttribute("aria-expanded", isOpen ? "true" : "false");
+
+            if (isOpen && badge && badge.style.display !== "none") {
+                badge.style.display = "none";
+                badge.textContent = "0";
+            }
+        });
+
+        document.addEventListener("click", function (e) {
+            if (!dropdown.contains(e.target) && !bell.contains(e.target)) {
+                dropdown.classList.remove("active");
+                bell.setAttribute("aria-expanded", "false");
+            }
+        });
+    }
+
+    fetch("/api/tenant/dashboard/")
+        .then(response => response.json())
+        .then(data => {
+            if (!list) return;
+            list.innerHTML = "";
+            let notifications = [];
+
+            if (data.current_invoice) {
+                const invoice = data.current_invoice;
+                const balance = parseFloat(invoice.balance || 0);
+
+                if (balance > 0) {
+                    let level = "warning";
+                    let title = "Rent Payment Reminder";
+                    let msg = `You have an unpaid balance of KSh ${balance.toLocaleString()} for invoice #${invoice.invoice_number}.`;
+
+                    if (invoice.due_date) {
+                        const dueDate = new Date(invoice.due_date);
+                        const today = new Date();
+                        const diffDays = Math.ceil((dueDate - today) / (1000 * 60 * 60 * 24));
+
+                        if (diffDays < 0) {
+                            level = "urgent";
+                            title = "Payment Overdue!";
+                            msg = `Your rent payment of KSh ${balance.toLocaleString()} was due on ${invoice.due_date}. Please clear it immediately.`;
+                        } else if (diffDays <= 3) {
+                            level = "urgent";
+                            title = "Payment Due Soon";
+                            msg = `Your rent payment of KSh ${balance.toLocaleString()} is due in ${diffDays} day(s) (${invoice.due_date}).`;
+                        }
+                    }
+
+                    notifications.push({ title, message: msg, type: level });
+                }
+            }
+
+            if (data.summary && parseFloat(data.summary.outstanding) === 0) {
+                notifications.push({
+                    title: "Rent Status",
+                    message: "You have no outstanding payments. Thank you!",
+                    type: "info"
+                });
+            }
+
+            if (notifications.length > 0) {
+                badge.textContent = notifications.length;
+                badge.style.display = "inline-block";
+
+                notifications.forEach(n => {
+                    const item = document.createElement("div");
+                    item.className = `notification-item ${n.type}`;
+                    item.innerHTML = `
+                        <div class="title">${n.title}</div>
+                        <div class="message">${n.message}</div>
+                        <div class="time">Just now</div>
+                    `;
+                    list.appendChild(item);
+                });
+            } else {
+                badge.style.display = "none";
+                list.innerHTML = '<div class="no-notifications">No active notifications</div>';
+            }
+        })
+        .catch(err => {
+            console.error("Failed to load notifications:", err);
+            if (list) {
+                list.innerHTML = '<div class="no-notifications">Unable to load notifications</div>';
+            }
+        });
+});
+</script>
+
+</body>
+</html>

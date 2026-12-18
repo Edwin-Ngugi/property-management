@@ -1,0 +1,453 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Payments | PropertyPro</title>
+
+    <link rel="stylesheet"
+          href="{% static 'tenants/css/payments.css' %}">
+</head>
+
+<body>
+
+<div class="tenant-dashboard">
+
+    <div class="sidebar-backdrop" id="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar" id="sidebar" aria-label="Tenant navigation">
+
+        <div class="logo">
+            <div class="logo-icon">PM</div>
+
+            <div class="logo-text">
+                <h2>PropertyPro</h2>
+                <span>Tenant Portal</span>
+            </div>
+
+            <button type="button" class="sidebar-close" id="sidebar-close" aria-label="Close navigation menu">
+                &times;
+            </button>
+        </div>
+
+        <nav class="navigation">
+
+            <a href="/tenant/dashboard/" class="nav-item">
+                <span class="nav-icon" aria-hidden="true">▣</span>
+                <span class="nav-label">Dashboard</span>
+            </a>
+
+            <a href="/tenant/payments/" class="nav-item active">
+                <span class="nav-icon" aria-hidden="true">₿</span>
+                <span class="nav-label">My Payments</span>
+            </a>
+
+            <a href="/tenant/invoices/" class="nav-item">
+                <span class="nav-icon" aria-hidden="true">▤</span>
+                <span class="nav-label">My Invoices</span>
+            </a>
+
+        </nav>
+
+    </aside>
+
+
+    <!-- MAIN CONTENT -->
+    <main class="main-content">
+
+        <!-- TOPBAR -->
+        <header class="topbar">
+
+            <div class="topbar-left">
+                <button
+                    type="button"
+                    class="menu-toggle"
+                    id="menu-toggle"
+                    aria-label="Open navigation menu"
+                    aria-controls="sidebar"
+                    aria-expanded="false"
+                >
+                    ☰
+                </button>
+
+                <div>
+                    <h1>My Payments</h1>
+                    <p>View your rent payment history</p>
+                </div>
+            </div>
+
+            <div class="user-section">
+
+                <button type="button" class="notification-btn" aria-label="Notifications">
+                    🔔
+                </button>
+
+                <div class="user-info">
+
+                    <strong>
+                        {{ request.user.username }}
+                    </strong>
+
+                    <span>
+                        Tenant
+                    </span>
+
+                </div>
+
+                <div class="avatar">
+                    {{ request.user.username|first|upper }}
+                </div>
+
+            </div>
+
+        </header>
+
+
+        <!-- SUMMARY -->
+        <section class="summary-cards">
+
+            <div class="summary-card">
+
+                <div class="summary-icon">
+                    💰
+                </div>
+
+                <div class="summary-meta">
+                    <span>Total Paid</span>
+
+                    <strong id="total-paid">
+                        KSh 0.00
+                    </strong>
+                </div>
+
+            </div>
+
+
+            <div class="summary-card">
+
+                <div class="summary-icon">
+                    ✓
+                </div>
+
+                <div class="summary-meta">
+                    <span>Completed</span>
+
+                    <strong id="completed-count">
+                        0
+                    </strong>
+                </div>
+
+            </div>
+
+
+            <div class="summary-card">
+
+                <div class="summary-icon">
+                    ⏳
+                </div>
+
+                <div class="summary-meta">
+                    <span>Pending</span>
+
+                    <strong id="pending-count">
+                        0
+                    </strong>
+                </div>
+
+            </div>
+
+
+            <div class="summary-card">
+
+                <div class="summary-icon">
+                    📄
+                </div>
+
+                <div class="summary-meta">
+                    <span>Total Transactions</span>
+
+                    <strong id="transaction-count">
+                        0
+                    </strong>
+                </div>
+
+            </div>
+
+        </section>
+
+
+        <!-- FILTERS -->
+        <section class="filters">
+
+            <div class="search-box">
+
+                <input
+                    type="text"
+                    id="payment-search"
+                    placeholder="Search payment or invoice..."
+                >
+
+            </div>
+
+
+            <select id="status-filter" aria-label="Filter by status">
+
+                <option value="">
+                    All Statuses
+                </option>
+
+                <option value="COMPLETED">
+                    Completed
+                </option>
+
+                <option value="PENDING">
+                    Pending
+                </option>
+
+                <option value="FAILED">
+                    Failed
+                </option>
+
+                <option value="REVERSED">
+                    Reversed
+                </option>
+
+            </select>
+
+        </section>
+
+
+        <!-- PAYMENTS TABLE -->
+        <section class="panel">
+
+            <div class="panel-header">
+
+                <div>
+
+                    <h2>
+                        Payment History
+                    </h2>
+
+                    <p>
+                        Your rent payment transactions
+                    </p>
+
+                </div>
+
+            </div>
+
+
+            <div class="table-container">
+
+                <table id="payments-table">
+
+                    <thead>
+
+                        <tr>
+
+                            <th>
+                                Reference
+                            </th>
+
+                            <th>
+                                Invoice
+                            </th>
+
+                            <th>
+                                Amount
+                            </th>
+
+                            <th>
+                                Method
+                            </th>
+
+                            <th>
+                                Date
+                            </th>
+
+                            <th>
+                                Status
+                            </th>
+
+                            <th>
+                                Action
+                            </th>
+
+                        </tr>
+
+                    </thead>
+
+                    <tbody>
+
+                        <tr>
+
+                            <td colspan="7"
+                                class="empty-state">
+
+                                Loading payments...
+
+                            </td>
+
+                        </tr>
+
+                    </tbody>
+
+                </table>
+
+            </div>
+
+        </section>
+
+    </main>
+
+</div>
+
+
+<!-- PAYMENT DETAILS MODAL -->
+
+<div id="payment-modal"
+     class="modal-overlay">
+
+    <div class="modal">
+
+        <div class="modal-header">
+
+            <div>
+
+                <h2>
+                    Payment Details
+                </h2>
+
+                <p>
+                    Transaction information
+                </p>
+
+            </div>
+
+            <button
+                type="button"
+                class="modal-close"
+                aria-label="Close modal"
+                onclick="closePaymentModal()">
+
+                &times;
+
+            </button>
+
+        </div>
+
+
+        <div class="modal-body">
+
+            <div class="detail-row">
+                <span>Reference</span>
+                <strong id="modal-reference">-</strong>
+            </div>
+
+            <div class="detail-row">
+                <span>Invoice</span>
+                <strong id="modal-invoice">-</strong>
+            </div>
+
+            <div class="detail-row">
+                <span>Amount</span>
+                <strong id="modal-amount">-</strong>
+            </div>
+
+            <div class="detail-row">
+                <span>Payment Method</span>
+                <strong id="modal-method">-</strong>
+            </div>
+
+            <div class="detail-row">
+                <span>Payment Date</span>
+                <strong id="modal-date">-</strong>
+            </div>
+
+            <div class="detail-row">
+                <span>Phone Number</span>
+                <strong id="modal-phone">-</strong>
+            </div>
+
+            <div class="detail-row">
+                <span>Status</span>
+                <span id="modal-status"
+                      class="status pending">
+                    Pending
+                </span>
+            </div>
+
+            <div class="detail-row notes">
+                <span>Notes</span>
+                <p id="modal-notes">-</p>
+            </div>
+
+        </div>
+
+
+        <div class="modal-footer">
+
+            <button
+                type="button"
+                class="close-button"
+                onclick="closePaymentModal()">
+
+                Close
+
+            </button>
+
+        </div>
+
+    </div>
+
+</div>
+
+
+<script src="{% static 'tenants/js/payments.js' %}"></script>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const menuToggle = document.getElementById("menu-toggle");
+    const sidebar = document.getElementById("sidebar");
+    const closeBtn = document.getElementById("sidebar-close");
+    const backdrop = document.getElementById("sidebar-backdrop");
+
+    function setDrawerOpen(isOpen) {
+        if (!sidebar || !backdrop || !menuToggle) return;
+        sidebar.classList.toggle("open", isOpen);
+        backdrop.classList.toggle("active", isOpen);
+        menuToggle.setAttribute("aria-expanded", isOpen ? "true" : "false");
+        document.body.classList.toggle("drawer-open", isOpen);
+    }
+
+    if (menuToggle) {
+        menuToggle.addEventListener("click", function (e) {
+            e.stopPropagation();
+            setDrawerOpen(!sidebar.classList.contains("open"));
+        });
+    }
+
+    if (closeBtn) {
+        closeBtn.addEventListener("click", function () {
+            setDrawerOpen(false);
+        });
+    }
+
+    if (backdrop) {
+        backdrop.addEventListener("click", function () {
+            setDrawerOpen(false);
+        });
+    }
+
+    document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+            setDrawerOpen(false);
+        }
+    });
+});
+</script>
+
+</body>
+</html>

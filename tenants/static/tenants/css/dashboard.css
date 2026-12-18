@@ -1,0 +1,949 @@
+/* =========================================================
+   PROPERTYPRO TENANT DASHBOARD - RESPONSIVE THEME
+   ========================================================= */
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html {
+    -webkit-text-size-adjust: 100%;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+        Roboto, Helvetica, Arial, sans-serif;
+    background: #f4f6fb;
+    color: #1f2937;
+    overflow-x: hidden;
+}
+
+body.drawer-open {
+    overflow: hidden;
+}
+
+.dashboard {
+    display: flex;
+    min-height: 100dvh;
+    width: 100%;
+}
+
+/* =========================================================
+   SIDEBAR & DRAWER BACKDROP
+========================================================= */
+
+.sidebar {
+    width: 250px;
+    flex-shrink: 0;
+    background: #0b132a;
+    color: #ffffff;
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    z-index: 1050;
+    overflow-y: auto;
+    transition: transform 0.25s ease, width 0.2s ease;
+}
+
+.sidebar-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(11, 19, 42, 0.55);
+    z-index: 1040;
+}
+
+.sidebar-backdrop.active {
+    display: block;
+}
+
+.logo {
+    min-height: 70px;
+    padding: 14px 18px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.logo-icon {
+    width: 38px;
+    height: 38px;
+    flex-shrink: 0;
+    border-radius: 9px;
+    background: #2563eb;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 14px;
+}
+
+.logo-text {
+    min-width: 0;
+    flex: 1;
+}
+
+.logo-text h2 {
+    font-size: 16px;
+    font-weight: 700;
+    color: #ffffff;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.logo-text span {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    color: #9ca3af;
+}
+
+.sidebar-close {
+    display: none;
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: #e5e7eb;
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.navigation {
+    flex: 1;
+    padding: 16px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.nav-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    color: #9ca3af;
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: all 0.2s ease;
+}
+
+.nav-item:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: #ffffff;
+}
+
+.nav-item.active {
+    background: #2563eb;
+    color: #ffffff;
+    font-weight: 600;
+}
+
+.icon {
+    width: 20px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+}
+
+.nav-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sidebar-bottom {
+    padding: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.logout-form {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+}
+
+.logout-form button.logout {
+    width: 100%;
+    border: none;
+    background: transparent;
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+}
+
+.nav-item.logout {
+    color: #f87171;
+}
+
+.nav-item.logout:hover {
+    color: #ef4444;
+    background: rgba(239, 68, 68, 0.12);
+}
+
+/* =========================================================
+   MAIN CONTENT & TOPBAR
+========================================================= */
+
+.main-content {
+    flex: 1;
+    min-width: 0;
+    margin-left: 250px;
+    min-height: 100dvh;
+    padding-bottom: 40px;
+}
+
+.topbar {
+    min-height: 70px;
+    padding: 10px clamp(16px, 2.5vw, 32px);
+    background: #ffffff;
+    border-bottom: 1px solid #e5e7eb;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+}
+
+.topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.topbar-left > div {
+    min-width: 0;
+}
+
+.menu-toggle {
+    display: none;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border: 1px solid #e5e7eb;
+    background: #ffffff;
+    color: #111827;
+    border-radius: 8px;
+    font-size: 18px;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+}
+
+.menu-toggle:hover {
+    background: #f9fafb;
+}
+
+.topbar h1 {
+    font-size: clamp(18px, 2vw, 21px);
+    font-weight: 700;
+    color: #111827;
+}
+
+.topbar p {
+    margin-top: 2px;
+    font-size: 12px;
+    color: #6b7280;
+}
+
+.user-section {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+}
+
+/* =========================================================
+   NOTIFICATIONS
+========================================================= */
+
+.notification-wrapper {
+    position: relative;
+}
+
+.notification-btn {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    background: #ffffff;
+    cursor: pointer;
+    font-size: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.notification-btn:hover {
+    background: #f9fafb;
+}
+
+.notification-badge {
+    display: none;
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: #dc2626;
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+}
+
+.notification-dropdown {
+    display: none;
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: min(340px, calc(100vw - 32px));
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    box-shadow: 0 10px 25px rgba(15, 23, 42, 0.12);
+    z-index: 1100;
+    overflow: hidden;
+}
+
+.notification-dropdown.active {
+    display: block;
+}
+
+.notification-header {
+    padding: 12px 16px;
+    font-size: 13px;
+    font-weight: 700;
+    border-bottom: 1px solid #f3f4f6;
+}
+
+.notification-list {
+    max-height: 300px;
+    overflow-y: auto;
+}
+
+.notification-item {
+    padding: 12px 16px;
+    border-bottom: 1px solid #f3f4f6;
+    font-size: 12px;
+}
+
+.notification-item:last-child {
+    border-bottom: none;
+}
+
+.notification-item .title {
+    font-weight: 700;
+    color: #111827;
+    margin-bottom: 3px;
+}
+
+.notification-item .message {
+    color: #4b5563;
+    line-height: 1.45;
+}
+
+.notification-item .time {
+    margin-top: 4px;
+    font-size: 11px;
+    color: #9ca3af;
+}
+
+.notification-item.urgent {
+    background: #fef2f2;
+}
+
+.notification-item.warning {
+    background: #fffbeb;
+}
+
+.no-notifications {
+    padding: 20px 16px;
+    text-align: center;
+    font-size: 12px;
+    color: #6b7280;
+}
+
+.user-info {
+    display: flex;
+    flex-direction: column;
+    text-align: right;
+    max-width: 160px;
+}
+
+.user-info strong {
+    font-size: 12px;
+    color: #111827;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.user-info span {
+    margin-top: 1px;
+    font-size: 11px;
+    color: #6b7280;
+}
+
+.avatar {
+    width: 38px;
+    height: 38px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: #2563eb;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+/* =========================================================
+   WELCOME & ACTIONS
+========================================================= */
+
+.welcome-section {
+    padding: clamp(18px, 2.5vw, 26px) clamp(16px, 2.5vw, 32px) 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+}
+
+.welcome-section h2 {
+    font-size: clamp(20px, 2.2vw, 24px);
+    font-weight: 700;
+    color: #111827;
+}
+
+.welcome-section p {
+    margin-top: 3px;
+    font-size: 13px;
+    color: #6b7280;
+}
+
+.welcome-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.primary-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 42px;
+    padding: 10px 18px;
+    background: #2563eb;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+    transition: background 0.2s ease;
+}
+
+.primary-button:hover {
+    background: #1d4ed8;
+}
+
+.secondary-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 42px;
+    padding: 10px 16px;
+    background: #ffffff;
+    color: #1f2937;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: all 0.2s ease;
+}
+
+.secondary-button:hover {
+    background: #f9fafb;
+    border-color: #9ca3af;
+}
+
+/* =========================================================
+   SUMMARY CARDS
+========================================================= */
+
+.summary-cards {
+    padding: 20px clamp(16px, 2.5vw, 32px) 0;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 18px;
+}
+
+.summary-card {
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    padding: 18px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
+}
+
+.summary-card.highlight-danger {
+    border-left: 3px solid #dc2626;
+}
+
+.summary-meta {
+    min-width: 0;
+}
+
+.summary-icon {
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+    border-radius: 10px;
+    background: #eff6ff;
+    color: #2563eb;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.summary-icon.balance-icon {
+    background: #fef2f2;
+    color: #dc2626;
+}
+
+.summary-icon.paid-icon {
+    background: #ecfdf5;
+    color: #059669;
+}
+
+.summary-icon.invoice-icon {
+    background: #f3f4f6;
+    color: #374151;
+}
+
+.summary-card span {
+    display: block;
+    font-size: 12px;
+    color: #6b7280;
+    margin-bottom: 4px;
+}
+
+.summary-card strong {
+    display: block;
+    font-size: clamp(16px, 1.5vw, 19px);
+    color: #111827;
+    overflow-wrap: anywhere;
+}
+
+/* =========================================================
+   PANELS, PROPERTY, INVOICE & LEASE
+========================================================= */
+
+.dashboard-grid {
+    padding: 20px clamp(16px, 2.5vw, 32px) 0;
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 20px;
+    align-items: stretch;
+}
+
+.panel {
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
+    min-width: 0;
+}
+
+.property-panel {
+    display: flex;
+    flex-direction: column;
+}
+
+.panel-header {
+    padding: 18px 22px;
+    border-bottom: 1px solid #f3f4f6;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+}
+
+.panel-header h2 {
+    font-size: 16px;
+    font-weight: 700;
+    color: #111827;
+}
+
+.panel-header p {
+    margin-top: 2px;
+    font-size: 12px;
+    color: #6b7280;
+}
+
+.view-link {
+    font-size: 12px;
+    font-weight: 600;
+    color: #2563eb;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.view-link:hover {
+    text-decoration: underline;
+}
+
+.property-details {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.detail-item {
+    padding: 15px 22px;
+    border-right: 1px solid #f3f4f6;
+    border-bottom: 1px solid #f3f4f6;
+    min-width: 0;
+}
+
+.detail-item:nth-child(2n) {
+    border-right: none;
+}
+
+.detail-item span {
+    display: block;
+    font-size: 11px;
+    color: #6b7280;
+    margin-bottom: 4px;
+}
+
+.detail-item strong {
+    display: block;
+    font-size: 14px;
+    color: #111827;
+    overflow-wrap: anywhere;
+}
+
+.quick-actions-footer {
+    margin-top: auto;
+    padding: 16px 22px 20px;
+    background: #f9fafb;
+    border-top: 1px solid #f3f4f6;
+}
+
+.quick-actions-label {
+    display: block;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #6b7280;
+    margin-bottom: 10px;
+}
+
+.quick-actions-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.quick-action-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    min-height: 36px;
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    color: #1f2937;
+    font-size: 12px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: all 0.15s ease;
+}
+
+.quick-action-chip:hover {
+    border-color: #2563eb;
+    color: #2563eb;
+    background: #eff6ff;
+}
+
+.quick-action-chip.danger-chip:hover {
+    border-color: #dc2626;
+    color: #dc2626;
+    background: #fef2f2;
+}
+
+#invoice-content {
+    padding: 8px 22px 22px;
+}
+
+#invoice-content > div:not(.invoice-row):not(:last-child),
+.invoice-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 13px 0;
+    border-bottom: 1px solid #f3f4f6;
+    font-size: 13px;
+}
+
+#invoice-content > div:not(.invoice-row) > span:first-child,
+.invoice-row > span:first-child {
+    color: #6b7280;
+}
+
+#invoice-content > div:not(.invoice-row) > strong,
+.invoice-row > strong {
+    text-align: right;
+    color: #111827;
+    overflow-wrap: anywhere;
+}
+
+.invoice-balance strong,
+.invoice-row.balance-highlight strong {
+    color: #dc2626 !important;
+    font-size: 15px;
+}
+
+.pay-button {
+    width: 100%;
+    min-height: 44px;
+    margin-top: 18px;
+    padding: 11px 16px;
+    background: #2563eb;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s ease;
+}
+
+.pay-button:hover {
+    background: #1d4ed8;
+}
+
+.no-invoice {
+    padding: 36px 22px;
+    text-align: center;
+    color: #6b7280;
+}
+
+.no-invoice-icon {
+    width: 40px;
+    height: 40px;
+    margin: 0 auto 10px;
+    border-radius: 50%;
+    background: #ecfdf5;
+    color: #059669;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+}
+
+.no-invoice strong {
+    display: block;
+    color: #111827;
+    margin-bottom: 4px;
+}
+
+.no-invoice p {
+    font-size: 12px;
+}
+
+.lease-panel {
+    margin: 20px clamp(16px, 2.5vw, 32px) 0;
+}
+
+.lease-details {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.lease-item {
+    padding: 16px 22px;
+    border-right: 1px solid #f3f4f6;
+    min-width: 0;
+}
+
+.lease-item:last-child {
+    border-right: none;
+}
+
+.lease-item > span {
+    display: block;
+    font-size: 11px;
+    color: #6b7280;
+    margin-bottom: 4px;
+}
+
+.lease-item > strong {
+    display: block;
+    font-size: 14px;
+    color: #111827;
+    overflow-wrap: anywhere;
+}
+
+.status {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.status.active {
+    background: #ecfdf5;
+    color: #059669;
+}
+
+.status.unpaid,
+.status.overdue {
+    background: #fef2f2;
+    color: #dc2626;
+}
+
+.status.partial,
+.status.pending {
+    background: #fef3c7;
+    color: #d97706;
+}
+
+.status.paid {
+    background: #ecfdf5;
+    color: #059669;
+}
+
+/* =========================================================
+   RESPONSIVE BREAKPOINTS
+========================================================= */
+
+@media (max-width: 1100px) {
+    .summary-cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .dashboard-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .lease-details {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .lease-item:nth-child(2n) {
+        border-right: none;
+    }
+
+    .lease-item {
+        border-bottom: 1px solid #f3f4f6;
+    }
+}
+
+@media (max-width: 768px) {
+    .menu-toggle,
+    .sidebar-close {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .sidebar {
+        width: 260px;
+        transform: translateX(-100%);
+    }
+
+    .sidebar.open {
+        transform: translateX(0);
+    }
+
+    .main-content {
+        margin-left: 0;
+        width: 100%;
+    }
+
+    .user-info {
+        display: none;
+    }
+
+    .summary-cards {
+        grid-template-columns: 1fr;
+        gap: 12px;
+    }
+
+    .property-details,
+    .lease-details {
+        grid-template-columns: 1fr;
+    }
+
+    .detail-item,
+    .lease-item {
+        border-right: none;
+        border-bottom: 1px solid #f3f4f6;
+    }
+
+    .lease-item:last-child {
+        border-bottom: none;
+    }
+}
+
+@media (max-width: 600px) {
+    .welcome-actions {
+        width: 100%;
+    }
+
+    .welcome-actions .secondary-button,
+    .welcome-actions .primary-button {
+        flex: 1;
+    }
+
+    .quick-action-chip {
+        width: 100%;
+    }
+}

@@ -1,0 +1,192 @@
+{% extends 'portal_admin/base.html' %}
+{% load static humanize %}
+
+{% block title %}Add Unit · {{ property.name }} | Admin Portal{% endblock %}
+
+{% block content %}
+<div class="container-fluid p-0">
+    <!-- Header & Breadcrumb -->
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-3 mb-4">
+        <div>
+            <div class="d-flex align-items-center gap-2 mb-1">
+                <a href="{% url 'admin_properties_list' %}" class="text-decoration-none text-muted small fw-medium">&larr; Properties</a>
+                <span class="text-muted small">/</span>
+                <a href="{% url 'admin_property_detail' property.id %}" class="text-decoration-none text-muted small fw-medium">{{ property.name }}</a>
+                <span class="text-muted small">/</span>
+                <span class="small text-dark fw-medium">Add Unit</span>
+            </div>
+            <h2 class="h3 mb-1 text-dark fw-bold">Add Unit</h2>
+            <p class="text-muted mb-0 small">
+                Create a new unit under <strong>{{ property.name }}</strong>
+                {% if property.address or property.city %}
+                    ({{ property.address }}{% if property.city %}, {{ property.city }}{% endif %})
+                {% endif %}.
+            </p>
+        </div>
+        <div>
+            <a href="{% url 'admin_property_detail' property.id %}" class="btn btn-outline-secondary">
+                Back to Property
+            </a>
+        </div>
+    </div>
+
+    <div class="row g-4 align-items-start">
+        <!-- Main Form Column -->
+        <div class="col-lg-8">
+            <div class="card shadow-sm border">
+                <div class="card-header bg-white py-3 border-bottom">
+                    <h6 class="mb-0 fw-bold">New Unit Configuration</h6>
+                </div>
+                <div class="card-body">
+                    <form method="post" novalidate>
+                        {% csrf_token %}
+
+                        {% if form.non_field_errors %}
+                            <div class="alert alert-danger py-2 small" role="alert">
+                                {% for error in form.non_field_errors %}
+                                    <div>{{ error }}</div>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+
+                        <div class="row g-3">
+                            <!-- Unit Number -->
+                            <div class="col-md-6">
+                                <label for="{{ form.unit_number.id_for_label }}" class="form-label fw-semibold small mb-1">
+                                    Unit Name / Number <span class="text-danger">*</span>
+                                </label>
+                                {{ form.unit_number }}
+                                {% if form.unit_number.errors %}
+                                    <div class="text-danger small mt-1">{{ form.unit_number.errors|striptags }}</div>
+                                {% else %}
+                                    <div class="form-text">Unique identifier within {{ property.name }} (e.g., ONE-021, B-102).</div>
+                                {% endif %}
+                            </div>
+
+                            <!-- Floor -->
+                            <div class="col-md-6">
+                                <label for="{{ form.floor.id_for_label }}" class="form-label fw-semibold small mb-1">
+                                    Floor
+                                </label>
+                                {{ form.floor }}
+                                {% if form.floor.errors %}
+                                    <div class="text-danger small mt-1">{{ form.floor.errors|striptags }}</div>
+                                {% else %}
+                                    <div class="form-text">Optional (e.g., Ground Floor, Floor 1).</div>
+                                {% endif %}
+                            </div>
+
+                            <!-- Unit Type -->
+                            <div class="col-md-6">
+                                <label for="{{ form.unit_type.id_for_label }}" class="form-label fw-semibold small mb-1">
+                                    Unit Type <span class="text-danger">*</span>
+                                </label>
+                                {{ form.unit_type }}
+                                {% if form.unit_type.errors %}
+                                    <div class="text-danger small mt-1">{{ form.unit_type.errors|striptags }}</div>
+                                {% endif %}
+                            </div>
+
+                            <!-- Initial Status -->
+                            <div class="col-md-6">
+                                <label for="{{ form.status.id_for_label }}" class="form-label fw-semibold small mb-1">
+                                    Initial Status <span class="text-danger">*</span>
+                                </label>
+                                {{ form.status }}
+                                {% if form.status.errors %}
+                                    <div class="text-danger small mt-1">{{ form.status.errors|striptags }}</div>
+                                {% endif %}
+                            </div>
+
+                            <div class="col-12">
+                                <hr class="my-2">
+                            </div>
+
+                            <!-- Monthly Rent -->
+                            <div class="col-md-4">
+                                <label for="{{ form.monthly_rent.id_for_label }}" class="form-label fw-semibold small mb-1">
+                                    Monthly Rent (KES) <span class="text-danger">*</span>
+                                </label>
+                                {{ form.monthly_rent }}
+                                {% if form.monthly_rent.errors %}
+                                    <div class="text-danger small mt-1">{{ form.monthly_rent.errors|striptags }}</div>
+                                {% endif %}
+                            </div>
+
+                            <!-- Water / Electricity Deposit -->
+                            <div class="col-md-4">
+                                <label for="{{ form.water_electricity_deposit.id_for_label }}" class="form-label fw-semibold small mb-1">
+                                    Water / Elec Deposit (KES)
+                                </label>
+                                {{ form.water_electricity_deposit }}
+                                {% if form.water_electricity_deposit.errors %}
+                                    <div class="text-danger small mt-1">{{ form.water_electricity_deposit.errors|striptags }}</div>
+                                {% endif %}
+                            </div>
+
+                            <!-- 1-Month Security Deposit -->
+                            <div class="col-md-4">
+                                <label for="{{ form.one_month_deposit.id_for_label }}" class="form-label fw-semibold small mb-1">
+                                    1-Month Deposit (KES)
+                                </label>
+                                {{ form.one_month_deposit }}
+                                {% if form.one_month_deposit.errors %}
+                                    <div class="text-danger small mt-1">{{ form.one_month_deposit.errors|striptags }}</div>
+                                {% endif %}
+                            </div>
+                        </div>
+
+                        <div class="d-flex justify-content-end gap-2 mt-4 pt-3 border-top">
+                            <a href="{% url 'admin_property_detail' property.id %}" class="btn btn-light border">
+                                Cancel
+                            </a>
+                            <button type="submit" class="btn btn-primary px-4 fw-semibold">
+                                Save Unit
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sidebar Context Card -->
+        <div class="col-lg-4">
+            <div class="card shadow-sm border">
+                <div class="card-header bg-white py-3 border-bottom">
+                    <h6 class="mb-0 fw-bold">Property Summary</h6>
+                </div>
+                <div class="card-body">
+                    <ul class="list-group list-group-flush small">
+                        <li class="list-group-item d-flex justify-content-between px-0">
+                            <span class="text-muted">Property:</span>
+                            <span class="fw-semibold">{{ property.name }}</span>
+                        </li>
+                        <li class="list-group-item d-flex justify-content-between px-0">
+                            <span class="text-muted">Company:</span>
+                            <span class="fw-semibold">{{ property.company.name|default:"Unassigned" }}</span>
+                        </li>
+                        <li class="list-group-item d-flex justify-content-between px-0">
+                            <span class="text-muted">Category:</span>
+                            <span class="fw-semibold">{{ property.get_category_display }}</span>
+                        </li>
+                        <li class="list-group-item d-flex justify-content-between px-0">
+                            <span class="text-muted">Current Units:</span>
+                            <span class="fw-semibold">{{ property.units.count }}</span>
+                        </li>
+                        <li class="list-group-item d-flex justify-content-between px-0">
+                            <span class="text-muted">Water Billing:</span>
+                            <span class="fw-semibold">{{ property.get_water_billing_mode_display }}</span>
+                        </li>
+                        {% if property.bills_water_separately %}
+                        <li class="list-group-item d-flex justify-content-between px-0">
+                            <span class="text-muted">Water Rate / Unit:</span>
+                            <span class="fw-semibold">KES {{ property.water_rate_per_unit|floatformat:2|intcomma }}</span>
+                        </li>
+                        {% endif %}
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

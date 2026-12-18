@@ -1,0 +1,535 @@
+{% extends "management/base.html" %}
+
+{% block title %}Year on Year Report | PropertyPro{% endblock %}
+
+{% block content %}
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+
+<style>
+    .yoy-chart-box {
+        position: relative;
+        height: 260px;
+        width: 100%;
+    }
+    @media print {
+        .yoy-chart-box {
+            height: 200px;
+        }
+        .no-print {
+            display: none !important;
+        }
+    }
+</style>
+
+<div class="container-fluid py-4">
+    <!-- Feedback Alerts -->
+    {% if messages %}
+    <div class="mb-3 no-print">
+        {% for message in messages %}
+            <div class="alert alert-{% if message.tags == 'error' %}danger{% elif message.tags == 'debug' %}secondary{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show py-2 px-3 small" role="alert">
+                {{ message }}
+                <button type="button" class="btn-close btn-sm" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <!-- Header -->
+    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2 no-print">
+        <div>
+            <h2 class="h3 fw-bold text-dark mb-1">Year on Year Report</h2>
+            <p class="text-muted mb-0">Benchmark annual revenue growth, operating cost discipline, net income trajectory, and multi-year seasonality.</p>
+        </div>
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="{% url 'report-month-on-month' %}{% if selected_property_id %}?property={{ selected_property_id }}{% endif %}" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1">
+                <i class="bi bi-calendar3"></i> Month on Month
+            </a>
+            <button type="button" onclick="window.print()" class="btn btn-primary btn-sm d-inline-flex align-items-center gap-2">
+                <i class="bi bi-printer"></i> Print / Save PDF
+            </button>
+        </div>
+    </div>
+
+    <!-- Filter & Comparison Mode Bar -->
+    <div class="card border-0 shadow-sm mb-4 no-print">
+        <div class="card-body">
+            <form method="get" id="yoyFilterForm" class="row g-3 align-items-end">
+                <div class="col-md-5">
+                    <label for="propertyFilter" class="form-label small fw-semibold text-muted">Property Scope</label>
+                    <select name="property" id="propertyFilter" class="form-select form-select-sm">
+                        <option value="">All Accessible Properties</option>
+                        {% for prop in properties %}
+                            <option value="{{ prop.pk }}" {% if selected_property_id == prop.pk|stringformat:"s" %}selected{% endif %}>
+                                {{ prop.name }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="col-md-4">
+                    <label for="modeFilter" class="form-label small fw-semibold text-muted">Comparison Basis</label>
+                    <select name="mode" id="modeFilter" class="form-select form-select-sm">
+                        <option value="full" {% if compare_mode == "full" %}selected{% endif %}>Full Calendar Years (Jan 1 – Dec 31)</option>
+                        <option value="ytd" {% if compare_mode == "ytd" %}selected{% endif %}>Apples-to-Apples YTD (Jan 1 – {{ today|date:"d M" }})</option>
+                    </select>
+                </div>
+
+                <div class="col-md-3 d-flex gap-2">
+                    <button type="submit" class="btn btn-primary btn-sm flex-grow-1">Apply</button>
+                    <a href="{% url 'report-year-on-year' %}" class="btn btn-outline-secondary btn-sm">Reset</a>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Printable Report Body -->
+    <div class="card border-0 shadow-sm">
+        <div class="card-body p-4">
+            <!-- Report Title Banner -->
+            <div class="d-flex justify-content-between align-items-start border-bottom pb-3 mb-4 flex-wrap gap-2">
+                <div>
+                    <h4 class="fw-bold text-dark mb-1">
+                        YEAR ON YEAR PERFORMANCE &amp; GROWTH REPORT
+                        {% if selected_property %} — <span class="text-primary">{{ selected_property.name }}</span>{% endif %}
+                    </h4>
+                    <div class="text-muted small">
+                        Generated: <strong>{{ today|date:"d M Y" }}</strong>
+                        &nbsp;|&nbsp; Basis:
+                        <strong>
+                            {% if compare_mode == "ytd" %}
+                                Same-Period YTD (Jan 1 – {{ today|date:"d M" }} each year)
+                            {% else %}
+                                Full Calendar Years
+                            {% endif %}
+                        </strong>
+                    </div>
+                </div>
+                <div class="text-md-end small text-muted">
+                    <div>Years Compared: <strong>{{ yoy_rows|length }}</strong></div>
+                    <div>Cumulative Collection: <strong>{{ overall_collection_rate }}%</strong> &nbsp;|&nbsp; Expense Ratio: <strong>{{ overall_expense_ratio }}%</strong></div>
+                </div>
+            </div>
+
+            <!-- Executive YoY Decision Callouts -->
+            <div class="row g-3 mb-4">
+                <div class="col-md-4">
+                    <div class="p-3 rounded border bg-light h-100">
+                        <div class="small fw-bold text-uppercase text-muted mb-1">
+                            <i class="bi bi-arrow-up-right-circle text-primary me-1"></i> {{ today.year }} vs {{ today.year|add:"-1" }} Collections
+                        </div>
+                        {% if current_yr_row %}
+                            <div class="fw-bold text-dark fs-6">
+                                KSh {{ current_yr_row.collected|floatformat:2 }}
+                                {% if current_yr_row.rev_yoy_pct is not None %}
+                                    <span class="badge ms-1 {% if current_yr_row.rev_yoy_pct >= 0 %}bg-success-subtle text-success border border-success-subtle{% else %}bg-danger-subtle text-danger border border-danger-subtle{% endif %}">
+                                        {% if current_yr_row.rev_yoy_pct >= 0 %}+{% endif %}{{ current_yr_row.rev_yoy_pct }}%
+                                    </span>
+                                {% endif %}
+                            </div>
+                            <div class="small text-muted mt-1">
+                                Prior year ({{ today.year|add:"-1" }}): KSh {% if prior_yr_row %}{{ prior_yr_row.collected|floatformat:2 }}{% else %}0.00{% endif %}
+                            </div>
+                        {% else %}
+                            <div class="small text-muted">No current year data available.</div>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div class="col-md-4">
+                    <div class="p-3 rounded border bg-light h-100">
+                        <div class="small fw-bold text-uppercase text-muted mb-1">
+                            <i class="bi bi-trophy text-success me-1"></i> Strongest Net Income Year
+                        </div>
+                        {% if best_noi_year %}
+                            <div class="fw-bold text-dark fs-6">{{ best_noi_year.year }} — KSh {{ best_noi_year.net_income|floatformat:2 }}</div>
+                            <div class="small text-success fw-semibold">
+                                Profit Margin: {{ best_noi_year.profit_margin }}% &bull; Occupancy: {{ best_noi_year.avg_occupancy }}%
+                            </div>
+                        {% else %}
+                            <div class="small text-muted">No recorded net income across years.</div>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div class="col-md-4">
+                    <div class="p-3 rounded border bg-light h-100">
+                        <div class="small fw-bold text-uppercase text-muted mb-1">
+                            <i class="bi bi-cash-coin text-warning-emphasis me-1"></i> Cumulative Arrears Gap
+                        </div>
+                        <div class="fw-bold text-dark fs-6">KSh {{ grand_uncollected|floatformat:2 }}</div>
+                        <div class="small text-muted mt-1">
+                            Total Billed KSh {{ grand_billed|floatformat:2 }} vs. Collected KSh {{ grand_collected|floatformat:2 }}
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Cumulative Multi-Year KPIs -->
+            <div class="row g-3 mb-4">
+                <div class="col-6 col-md-3">
+                    <div class="p-3 bg-light rounded border h-100">
+                        <div class="small text-muted text-uppercase fw-semibold">Cumulative Billed</div>
+                        <div class="fs-5 fw-bold text-dark mt-1">KSh {{ grand_billed|floatformat:2 }}</div>
+                        <div class="small text-muted mt-1">Collection: {{ overall_collection_rate }}%</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="p-3 bg-light rounded border h-100">
+                        <div class="small text-muted text-uppercase fw-semibold">Cumulative Collected</div>
+                        <div class="fs-5 fw-bold text-success mt-1">KSh {{ grand_collected|floatformat:2 }}</div>
+                        <div class="small text-muted mt-1">Across {{ yoy_rows|length }} year(s)</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="p-3 bg-light rounded border h-100">
+                        <div class="small text-muted text-uppercase fw-semibold">Cumulative Expenses</div>
+                        <div class="fs-5 fw-bold text-danger mt-1">KSh {{ grand_expenses|floatformat:2 }}</div>
+                        <div class="small text-muted mt-1">Expense Ratio: {{ overall_expense_ratio }}%</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="p-3 bg-light rounded border h-100">
+                        <div class="small text-muted text-uppercase fw-semibold">Cumulative NOI</div>
+                        <div class="fs-5 fw-bold {% if grand_net_income >= 0 %}text-primary{% else %}text-danger{% endif %} mt-1">
+                            KSh {{ grand_net_income|floatformat:2 }}
+                        </div>
+                        <div class="small text-muted mt-1">Net Operating Income</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Analytics Graphs Grid -->
+            <div class="row g-3 mb-4">
+                <!-- 1. Annual Revenue, Expenses & Net Income -->
+                <div class="col-lg-6">
+                    <div class="border rounded p-3 bg-light h-100">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="small fw-bold text-uppercase text-muted">Annual Collected, Expenses &amp; Net Income</span>
+                            <span class="small text-muted">KSh</span>
+                        </div>
+                        <div class="yoy-chart-box">
+                            <canvas id="yoyFinancialChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 2. Monthly Seasonality Overlay by Year -->
+                <div class="col-lg-6">
+                    <div class="border rounded p-3 bg-light h-100">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="small fw-bold text-uppercase text-muted">Monthly Collection Seasonality by Year</span>
+                            <span class="small text-muted">Jan – Dec Overlay</span>
+                        </div>
+                        <div class="yoy-chart-box">
+                            <canvas id="yoySeasonalityChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3. Annual Billed vs. Collected -->
+                <div class="col-lg-6">
+                    <div class="border rounded p-3 bg-light h-100">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="small fw-bold text-uppercase text-muted">Annual Billed vs. Collected Revenue</span>
+                            <span class="small text-muted">Collection Realization</span>
+                        </div>
+                        <div class="yoy-chart-box">
+                            <canvas id="yoyBillingChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 4. Annual Efficiency Ratios & Occupancy -->
+                <div class="col-lg-6">
+                    <div class="border rounded p-3 bg-light h-100">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="small fw-bold text-uppercase text-muted">Collection %, Expense Ratio % &amp; Avg Occupancy %</span>
+                            <span class="small text-muted">0 – 100%</span>
+                        </div>
+                        <div class="yoy-chart-box">
+                            <canvas id="yoyRatiosChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Year-on-Year Breakdown Table -->
+            <div class="table-responsive">
+                <table class="table table-bordered table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Year</th>
+                            <th class="text-end">Billed (KSh)</th>
+                            <th class="text-end">Collected (KSh)</th>
+                            <th class="text-end">Rev. YoY %</th>
+                            <th class="text-end">Uncollected (KSh)</th>
+                            <th class="text-end">Expenses (KSh)</th>
+                            <th class="text-end">Exp. Ratio</th>
+                            <th class="text-end">Net Income (KSh)</th>
+                            <th class="text-end">NOI YoY %</th>
+                            <th class="text-end">Coll. %</th>
+                            <th class="text-end">Avg Occ. %</th>
+                            <th>Signal</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in yoy_rows %}
+                        <tr>
+                            <td class="fw-bold text-dark">
+                                {{ row.year }}
+                                {% if row.is_current_year %}
+                                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1">Current</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-end">{{ row.billed|floatformat:2 }}</td>
+                            <td class="text-end fw-semibold text-success">{{ row.collected|floatformat:2 }}</td>
+                            <td class="text-end">
+                                {% if row.rev_yoy_pct is not None %}
+                                    <span class="badge border {% if row.rev_yoy_pct > 0 %}bg-success-subtle text-success border-success-subtle{% elif row.rev_yoy_pct < 0 %}bg-danger-subtle text-danger border-danger-subtle{% else %}bg-light text-muted{% endif %}">
+                                        {% if row.rev_yoy_pct > 0 %}+{% endif %}{{ row.rev_yoy_pct }}%
+                                    </span>
+                                {% else %}
+                                    <span class="text-muted small">Base Year</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-end {% if row.uncollected > 0 %}text-warning-emphasis fw-semibold{% else %}text-muted{% endif %}">
+                                {{ row.uncollected|floatformat:2 }}
+                            </td>
+                            <td class="text-end text-danger">{{ row.expenses|floatformat:2 }}</td>
+                            <td class="text-end">{{ row.expense_ratio }}%</td>
+                            <td class="text-end fw-bold {% if row.net_income >= 0 %}text-primary{% else %}text-danger{% endif %}">
+                                {{ row.net_income|floatformat:2 }}
+                            </td>
+                            <td class="text-end">
+                                {% if row.noi_yoy_pct is not None %}
+                                    <span class="badge border {% if row.noi_yoy_pct > 0 %}bg-success-subtle text-success border-success-subtle{% elif row.noi_yoy_pct < 0 %}bg-danger-subtle text-danger border-danger-subtle{% else %}bg-light text-muted{% endif %}">
+                                        {% if row.noi_yoy_pct > 0 %}+{% endif %}{{ row.noi_yoy_pct }}%
+                                    </span>
+                                {% else %}
+                                    <span class="text-muted small">Base Year</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-end">{{ row.collection_rate }}%</td>
+                            <td class="text-end">{{ row.avg_occupancy }}%</td>
+                            <td>
+                                <span class="badge border {{ row.signal_class }}">
+                                    {{ row.signal_label }}
+                                </span>
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="12" class="text-center py-5 text-muted">
+                                No multi-year financial data available for the selected scope.
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    {% if yoy_rows %}
+                    <tfoot class="table-light fw-bold">
+                        <tr>
+                            <td>Cumulative</td>
+                            <td class="text-end">{{ grand_billed|floatformat:2 }}</td>
+                            <td class="text-end text-success">{{ grand_collected|floatformat:2 }}</td>
+                            <td class="text-end">—</td>
+                            <td class="text-end text-warning-emphasis">{{ grand_uncollected|floatformat:2 }}</td>
+                            <td class="text-end text-danger">{{ grand_expenses|floatformat:2 }}</td>
+                            <td class="text-end">{{ overall_expense_ratio }}%</td>
+                            <td class="text-end {% if grand_net_income >= 0 %}text-primary{% else %}text-danger{% endif %}">
+                                {{ grand_net_income|floatformat:2 }}
+                            </td>
+                            <td class="text-end">—</td>
+                            <td class="text-end">{{ overall_collection_rate }}%</td>
+                            <td class="text-end">—</td>
+                            <td>—</td>
+                        </tr>
+                    </tfoot>
+                    {% endif %}
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        // Auto-submit on Property Scope or Comparison Basis change
+        const filterForm = document.getElementById("yoyFilterForm");
+        const propertyFilter = document.getElementById("propertyFilter");
+        const modeFilter = document.getElementById("modeFilter");
+
+        [propertyFilter, modeFilter].forEach(function (el) {
+            if (el && filterForm) {
+                el.addEventListener("change", function () {
+                    if (typeof filterForm.requestSubmit === "function") {
+                        filterForm.requestSubmit();
+                    } else {
+                        filterForm.submit();
+                    }
+                });
+            }
+        });
+
+        if (typeof Chart === "undefined") {
+            return;
+        }
+
+        const years = {{ chart_years|safe }};
+        const billed = {{ chart_billed|safe }};
+        const collected = {{ chart_collected|safe }};
+        const expenses = {{ chart_expenses|safe }};
+        const netIncome = {{ chart_net_income|safe }};
+        const collectionRate = {{ chart_collection_rate|safe }};
+        const expenseRatio = {{ chart_expense_ratio|safe }};
+        const occupancyRate = {{ chart_occupancy|safe }};
+        const seasonalityLabels = {{ seasonality_labels|safe }};
+        const seasonalityDatasets = {{ seasonality_datasets|safe }};
+
+        function mountChart(canvasId, config) {
+            const canvas = document.getElementById(canvasId);
+            if (!canvas) return;
+            const existing = Chart.getChart(canvas);
+            if (existing) existing.destroy();
+            new Chart(canvas, config);
+        }
+
+        // 1. Annual Financial Performance
+        mountChart("yoyFinancialChart", {
+            type: "bar",
+            data: {
+                labels: years,
+                datasets: [
+                    {
+                        label: "Collected (KSh)",
+                        data: collected,
+                        backgroundColor: "rgba(25, 135, 84, 0.78)",
+                        borderColor: "rgb(25, 135, 84)",
+                        borderWidth: 1
+                    },
+                    {
+                        label: "Expenses (KSh)",
+                        data: expenses,
+                        backgroundColor: "rgba(220, 53, 69, 0.78)",
+                        borderColor: "rgb(220, 53, 69)",
+                        borderWidth: 1
+                    },
+                    {
+                        type: "line",
+                        label: "Net Income (KSh)",
+                        data: netIncome,
+                        borderColor: "rgb(13, 110, 253)",
+                        backgroundColor: "rgba(13, 110, 253, 0.15)",
+                        borderWidth: 2.5,
+                        tension: 0.25,
+                        fill: false
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: { y: { beginAtZero: true } }
+            }
+        });
+
+        // 2. Monthly Collection Seasonality by Year
+        mountChart("yoySeasonalityChart", {
+            type: "line",
+            data: {
+                labels: seasonalityLabels,
+                datasets: seasonalityDatasets
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: { y: { beginAtZero: true } }
+            }
+        });
+
+        // 3. Annual Billed vs Collected
+        mountChart("yoyBillingChart", {
+            type: "bar",
+            data: {
+                labels: years,
+                datasets: [
+                    {
+                        label: "Billed (KSh)",
+                        data: billed,
+                        backgroundColor: "rgba(33, 37, 41, 0.68)",
+                        borderColor: "rgb(33, 37, 41)",
+                        borderWidth: 1
+                    },
+                    {
+                        label: "Collected (KSh)",
+                        data: collected,
+                        backgroundColor: "rgba(25, 135, 84, 0.78)",
+                        borderColor: "rgb(25, 135, 84)",
+                        borderWidth: 1
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: { y: { beginAtZero: true } }
+            }
+        });
+
+        // 4. Annual Ratios & Average Occupancy
+        mountChart("yoyRatiosChart", {
+            type: "line",
+            data: {
+                labels: years,
+                datasets: [
+                    {
+                        label: "Collection Rate (%)",
+                        data: collectionRate,
+                        borderColor: "rgb(25, 135, 84)",
+                        backgroundColor: "rgba(25, 135, 84, 0.12)",
+                        borderWidth: 2.5,
+                        tension: 0.2,
+                        fill: false
+                    },
+                    {
+                        label: "Avg Occupancy (%)",
+                        data: occupancyRate,
+                        borderColor: "rgb(13, 110, 253)",
+                        backgroundColor: "rgba(13, 110, 253, 0.12)",
+                        borderWidth: 2.5,
+                        tension: 0.2,
+                        fill: false
+                    },
+                    {
+                        label: "Expense Ratio (%)",
+                        data: expenseRatio,
+                        borderColor: "rgb(220, 53, 69)",
+                        backgroundColor: "rgba(220, 53, 69, 0.12)",
+                        borderWidth: 2.5,
+                        tension: 0.2,
+                        fill: false
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        max: 100,
+                        ticks: { callback: function (v) { return v + "%"; } }
+                    }
+                }
+            }
+        });
+    });
+</script>
+{% endblock %}

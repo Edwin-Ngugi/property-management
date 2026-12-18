@@ -1,0 +1,632 @@
+{% extends "management/base.html" %}
+
+{% block title %}Record Property Expense | PropertyPro{% endblock %}
+
+{% block content %}
+<style>
+    .expense-page {
+        max-width: 920px;
+        margin: 0 auto;
+        padding: 24px 20px 48px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    .expense-header {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 20px;
+        flex-wrap: wrap;
+    }
+
+    .form-header-badge {
+        background-color: #eef4ff;
+        color: #2563eb;
+        font-weight: 600;
+        font-size: 0.78rem;
+        padding: 5px 12px;
+        border-radius: 999px;
+        display: inline-block;
+        margin-bottom: 8px;
+        letter-spacing: 0.02em;
+    }
+
+    .expense-title {
+        font-size: 1.55rem;
+        font-weight: 700;
+        color: #0f172a;
+        margin: 0;
+    }
+
+    .expense-subtitle {
+        font-size: 0.9rem;
+        color: #64748b;
+        margin: 4px 0 0;
+    }
+
+    .expense-card {
+        background: #ffffff;
+        border-radius: 14px;
+        box-shadow: 0 4px 24px rgba(15, 23, 42, 0.06);
+        border: 1px solid #e2e8f0;
+        padding: 28px 32px;
+    }
+
+    .form-section-title {
+        font-size: 0.75rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #64748b;
+        margin: 22px 0 12px;
+        padding-bottom: 6px;
+        border-bottom: 1px solid #f1f5f9;
+    }
+
+    .form-section-title:first-of-type {
+        margin-top: 0;
+    }
+
+    .form-grid-2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+    }
+
+    .form-grid-3 {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1fr;
+        gap: 16px;
+    }
+
+    .form-group-custom {
+        display: flex;
+        flex-direction: column;
+        margin-bottom: 16px;
+    }
+
+    .form-group-custom label {
+        font-size: 0.875rem;
+        font-weight: 600;
+        color: #1e293b;
+        margin-bottom: 6px;
+    }
+
+    .form-control-custom {
+        box-sizing: border-box;
+        border: 1.5px solid #cbd5e1;
+        border-radius: 8px;
+        padding: 10px 12px;
+        font-size: 0.925rem;
+        color: #0f172a;
+        background-color: #f8fafc;
+        width: 100%;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+    }
+
+    .form-control-custom:focus {
+        border-color: #2563eb;
+        background-color: #ffffff;
+        box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+        outline: none;
+    }
+
+    .form-control-custom.is-invalid-field {
+        border-color: #dc2626;
+        background-color: #fef2f2;
+    }
+
+    /* Inline KSh prefix */
+    .currency-group {
+        display: flex;
+        align-items: stretch;
+        width: 100%;
+    }
+
+    .currency-prefix {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background-color: #f1f5f9;
+        border: 1.5px solid #cbd5e1;
+        border-right: none;
+        border-top-left-radius: 8px;
+        border-bottom-left-radius: 8px;
+        font-weight: 700;
+        font-size: 0.88rem;
+        color: #475569;
+        padding: 0 12px;
+        white-space: nowrap;
+    }
+
+    .currency-input {
+        border-top-left-radius: 0 !important;
+        border-bottom-left-radius: 0 !important;
+        flex: 1;
+        min-width: 0;
+    }
+
+    /* Live funding routing banner */
+    .funding-hint {
+        font-size: 0.84rem;
+        border-radius: 8px;
+        padding: 10px 14px;
+        margin-top: -4px;
+        margin-bottom: 16px;
+        border: 1px solid #e2e8f0;
+        background-color: #f8fafc;
+        color: #475569;
+    }
+
+    .funding-hint.service-charge {
+        background-color: #eff6ff;
+        border-color: #bfdbfe;
+        color: #1e40af;
+    }
+
+    .funding-hint.deposit {
+        background-color: #fffbeb;
+        border-color: #fde68a;
+        color: #92400e;
+    }
+
+    .funding-hint.operating {
+        background-color: #f8fafc;
+        border-color: #e2e8f0;
+        color: #475569;
+    }
+
+    .field-help {
+        font-size: 0.78rem;
+        color: #64748b;
+        margin-top: 5px;
+    }
+
+    .field-error {
+        font-size: 0.78rem;
+        color: #dc2626;
+        font-weight: 500;
+        margin-top: 5px;
+    }
+
+    .required-star {
+        color: #ef4444;
+        font-weight: 700;
+    }
+
+    .is-hidden {
+        display: none !important;
+    }
+
+    .form-actions {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 12px;
+        margin-top: 22px;
+        padding-top: 18px;
+        border-top: 1px solid #e2e8f0;
+    }
+
+    .btn-submit-expense {
+        background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+        color: #ffffff;
+        font-weight: 600;
+        font-size: 0.925rem;
+        padding: 11px 22px;
+        border-radius: 8px;
+        border: none;
+        cursor: pointer;
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .btn-submit-expense:hover {
+        background: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%);
+        transform: translateY(-1px);
+        box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+    }
+
+    .btn-cancel-expense {
+        background: #f1f5f9;
+        color: #475569;
+        font-weight: 600;
+        font-size: 0.9rem;
+        padding: 10px 18px;
+        border-radius: 8px;
+        text-decoration: none;
+        display: inline-block;
+        transition: background 0.15s ease;
+    }
+
+    .btn-cancel-expense:hover {
+        background: #e2e8f0;
+        color: #1e293b;
+        text-decoration: none;
+    }
+
+    @media (max-width: 720px) {
+        .form-grid-2,
+        .form-grid-3 {
+            grid-template-columns: 1fr;
+        }
+        .expense-card {
+            padding: 20px;
+        }
+    }
+</style>
+
+<div class="expense-page">
+    <div class="expense-header">
+        <div>
+            <span class="form-header-badge">Finance Management</span>
+            <h2 class="expense-title">Record Property Expense</h2>
+            <p class="expense-subtitle">Log shared bills, repairs, or move-out tenant damage deposit deductions.</p>
+        </div>
+        {% if selected_property %}
+            <a href="{% url 'property-analysis-detail' selected_property.pk %}" class="btn-cancel-expense">
+                &larr; Back to Property
+            </a>
+        {% elif property %}
+            <a href="{% url 'property-analysis-detail' property.pk %}" class="btn-cancel-expense">
+                &larr; Back to Property
+            </a>
+        {% else %}
+            <a href="{% url 'management-properties' %}" class="btn-cancel-expense">
+                &larr; Back to Properties
+            </a>
+        {% endif %}
+    </div>
+
+    <div class="expense-card">
+        <form id="expenseForm"
+              method="POST"
+              novalidate
+              data-create-url-template="{% url 'management-expense-create' 0 %}"
+              action="{% if selected_property %}{% url 'management-expense-create-property' selected_property.pk %}{% elif property %}{% url 'management-expense-create' property.pk %}{% else %}{% url 'management-expense-create' 1 %}{% endif %}">
+            {% csrf_token %}
+
+            <div class="form-section-title">Basic Details</div>
+            <div class="form-grid-2">
+                <div class="form-group-custom">
+                    <label for="propertySelect">Target Property <span class="required-star">*</span></label>
+                    <select name="property" id="propertySelect" class="form-control-custom" required>
+                        <option value="" disabled {% if not selected_property and not property %}selected{% endif %}>-- Select Property --</option>
+                        {% for prop in properties %}
+                            <option value="{{ prop.pk }}" {% if selected_property and selected_property.pk == prop.pk or property and property.pk == prop.pk %}selected{% endif %}>
+                                {{ prop.name }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                    <div class="field-error is-hidden" id="propertyError"></div>
+                </div>
+
+                <div class="form-group-custom">
+                    <label for="expenseTitle">Expense Title <span class="required-star">*</span></label>
+                    <input type="text" name="title" id="expenseTitle" class="form-control-custom" placeholder="e.g. Garbage Collection - December" required>
+                    <div class="field-error is-hidden" id="titleError"></div>
+                </div>
+            </div>
+
+            <div class="form-grid-2">
+                <div class="form-group-custom">
+                    <label for="expenseAmount">Amount <span class="required-star">*</span></label>
+                    <div class="currency-group">
+                        <span class="currency-prefix">KSh</span>
+                        <input type="number" step="0.01" min="0.01" name="amount" id="expenseAmount" class="form-control-custom currency-input" placeholder="0.00" required>
+                    </div>
+                    <div class="field-error is-hidden" id="amountError"></div>
+                </div>
+
+                <div class="form-group-custom">
+                    <label for="expenseCategory">Category <span class="required-star">*</span></label>
+                    <select name="category" id="expenseCategory" class="form-control-custom" required>
+                        {% for value, label in category_choices %}
+                            <option value="{{ value }}" {% if value == "OTHER" %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+
+            <div class="form-section-title">Allocation &amp; Status</div>
+            <div class="form-grid-2">
+                <div class="form-group-custom">
+                    <label for="fundingSource">Funding Source</label>
+                    <select name="funding_source" id="fundingSource" class="form-control-custom">
+                        <option value="">Auto-route based on category</option>
+                        {% for value, label in funding_choices %}
+                            <option value="{{ value }}">{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group-custom">
+                    <label for="expenseStatus">Payment Status</label>
+                    <select name="status" id="expenseStatus" class="form-control-custom">
+                        {% for value, label in status_choices %}
+                            <option value="{{ value }}" {% if value == "PAID" %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+
+            <div class="funding-hint operating" id="fundingHint">
+                Will be allocated to <strong>General Rent Income / Owner</strong>.
+            </div>
+
+            <div class="form-grid-2">
+                <div class="form-group-custom">
+                    <label for="expenseUnit">Unit <span style="font-weight:400; color:#64748b;">(Optional)</span></label>
+                    <select name="unit" id="expenseUnit" class="form-control-custom">
+                        <option value="">-- Whole Property / Common Area --</option>
+                        {% for u in units %}
+                            <option value="{{ u.pk }}" data-property-id="{{ u.property_id|default:'' }}">Unit {{ u.unit_number }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group-custom" id="leaseGroup">
+                    <label for="relatedLease">
+                        Related Tenant Lease <span class="required-star is-hidden" id="leaseRequiredStar">*</span>
+                    </label>
+                    <select name="related_lease" id="relatedLease" class="form-control-custom">
+                        <option value="">-- None (Not Deposit-Charged) --</option>
+                        {% for lease in leases %}
+                            <option value="{{ lease.pk }}"
+                                    data-property-id="{{ lease.unit.property_id|default:'' }}"
+                                    data-unit-id="{{ lease.unit_id }}"
+                                    data-status="{{ lease.status }}">
+                                Unit {{ lease.unit.unit_number }} &mdash; {{ lease.tenant.user.get_full_name|default:lease.tenant.user.username }} ({{ lease.get_status_display }})
+                            </option>
+                        {% endfor %}
+                    </select>
+                    <span class="field-help is-hidden" id="leaseDepositHelp">
+                        Security deposit deductions apply only to move-out tenant damage on a non-active (ended/terminated/expired) lease.
+                    </span>
+                    <div class="field-error is-hidden" id="leaseError"></div>
+                </div>
+            </div>
+
+            <div class="form-section-title">Receipt &amp; Notes</div>
+            <div class="form-grid-3">
+                <div class="form-group-custom">
+                    <label for="expenseDate">Expense Date <span class="required-star">*</span></label>
+                    <input type="date" name="expense_date" id="expenseDate" class="form-control-custom" required>
+                    <div class="field-error is-hidden" id="dateError"></div>
+                </div>
+
+                <div class="form-group-custom">
+                    <label for="expenseVendor">Vendor / Payee</label>
+                    <input type="text" name="vendor" id="expenseVendor" class="form-control-custom" placeholder="e.g. Kenya Power, Fundi">
+                </div>
+
+                <div class="form-group-custom">
+                    <label for="referenceNumber">Receipt / Ref #</label>
+                    <input type="text" name="reference_number" id="referenceNumber" class="form-control-custom" placeholder="e.g. M-Pesa / Inv #">
+                </div>
+            </div>
+
+            <div class="form-group-custom">
+                <label for="expenseDescription">Notes &amp; Description</label>
+                <textarea name="description" id="expenseDescription" rows="3" class="form-control-custom" placeholder="Add details about the repair, utility bill period, or move-out damage assessment..."></textarea>
+            </div>
+
+            <div class="form-actions">
+                {% if selected_property %}
+                    <a href="{% url 'property-analysis-detail' selected_property.pk %}" class="btn-cancel-expense">Cancel</a>
+                {% elif property %}
+                    <a href="{% url 'property-analysis-detail' property.pk %}" class="btn-cancel-expense">Cancel</a>
+                {% else %}
+                    <a href="{% url 'management-properties' %}" class="btn-cancel-expense">Cancel</a>
+                {% endif %}
+                <button type="submit" class="btn-submit-expense" id="submitBtn">
+                    Save Expense Entry
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const expenseForm = document.getElementById("expenseForm");
+        const propertySelect = document.getElementById("propertySelect");
+        const titleInput = document.getElementById("expenseTitle");
+        const amountInput = document.getElementById("expenseAmount");
+        const categorySelect = document.getElementById("expenseCategory");
+        const fundingSelect = document.getElementById("fundingSource");
+        const fundingHint = document.getElementById("fundingHint");
+        const unitSelect = document.getElementById("expenseUnit");
+        const leaseSelect = document.getElementById("relatedLease");
+        const leaseRequiredStar = document.getElementById("leaseRequiredStar");
+        const leaseDepositHelp = document.getElementById("leaseDepositHelp");
+        const expenseDateInput = document.getElementById("expenseDate");
+        const submitBtn = document.getElementById("submitBtn");
+        const createUrlTemplate = expenseForm ? expenseForm.dataset.createUrlTemplate : "";
+        const initialAction = expenseForm ? expenseForm.getAttribute("action") : "";
+
+        const SERVICE_CHARGE_CATEGORIES = new Set([
+            "UTILITIES", "GARBAGE", "REPAIRS", "MAINTENANCE",
+            "SECURITY", "CLEANING", "OVERHEADS"
+        ]);
+
+        if (expenseDateInput && !expenseDateInput.value) {
+            expenseDateInput.value = new Date().toISOString().split("T")[0];
+        }
+
+        function setFieldError(inputEl, errorEl, message) {
+            if (errorEl) {
+                errorEl.textContent = message || "";
+                errorEl.classList.toggle("is-hidden", !message);
+            }
+            if (inputEl) {
+                inputEl.classList.toggle("is-invalid-field", Boolean(message));
+            }
+        }
+
+        function syncFundingRules() {
+            const cat = categorySelect ? categorySelect.value : "";
+            const explicitFunding = fundingSelect ? fundingSelect.value : "";
+
+            let effectiveFunding = explicitFunding;
+            if (!effectiveFunding) {
+                if (SERVICE_CHARGE_CATEGORIES.has(cat)) {
+                    effectiveFunding = "SERVICE_CHARGE";
+                } else if (cat === "TENANT_DAMAGE") {
+                    effectiveFunding = "DEPOSIT";
+                } else {
+                    effectiveFunding = "OPERATING_RENT";
+                }
+            }
+
+            if (fundingHint) {
+                fundingHint.classList.remove("service-charge", "deposit", "operating");
+                if (effectiveFunding === "SERVICE_CHARGE") {
+                    fundingHint.classList.add("service-charge");
+                    fundingHint.innerHTML = "Allocated to the <strong>Service Charge Fund</strong> (utilities, garbage, common repairs, cleaning &amp; overheads).";
+                } else if (effectiveFunding === "DEPOSIT") {
+                    fundingHint.classList.add("deposit");
+                    fundingHint.innerHTML = "Deducted from the selected tenant's <strong>Security Deposit</strong> for <strong>move-out tenant damage</strong>. Select a move-out/ended lease below.";
+                } else {
+                    fundingHint.classList.add("operating");
+                    fundingHint.innerHTML = "Allocated to <strong>General Rent Income / Owner</strong>.";
+                }
+            }
+
+            const requiresLease = effectiveFunding === "DEPOSIT";
+            if (leaseRequiredStar) {
+                leaseRequiredStar.classList.toggle("is-hidden", !requiresLease);
+            }
+            if (leaseDepositHelp) {
+                leaseDepositHelp.classList.toggle("is-hidden", !requiresLease);
+            }
+            if (leaseSelect) {
+                leaseSelect.required = requiresLease;
+                if (!requiresLease) {
+                    setFieldError(leaseSelect, document.getElementById("leaseError"), "");
+                }
+            }
+        }
+
+        function filterUnitsAndLeases() {
+            const selectedPropId = propertySelect ? propertySelect.value : "";
+
+            if (unitSelect) {
+                Array.from(unitSelect.options).forEach((opt) => {
+                    if (!opt.value) return;
+                    const optPropId = opt.getAttribute("data-property-id");
+                    const visible = !selectedPropId || !optPropId || optPropId === selectedPropId;
+                    opt.hidden = !visible;
+                    opt.disabled = !visible;
+                });
+                const currentUnitOpt = unitSelect.options[unitSelect.selectedIndex];
+                if (currentUnitOpt && currentUnitOpt.disabled) {
+                    unitSelect.value = "";
+                }
+            }
+
+            if (leaseSelect) {
+                Array.from(leaseSelect.options).forEach((opt) => {
+                    if (!opt.value) return;
+                    const optPropId = opt.getAttribute("data-property-id");
+                    const visible = !selectedPropId || !optPropId || optPropId === selectedPropId;
+                    opt.hidden = !visible;
+                    opt.disabled = !visible;
+                });
+                const currentLeaseOpt = leaseSelect.options[leaseSelect.selectedIndex];
+                if (currentLeaseOpt && currentLeaseOpt.disabled) {
+                    leaseSelect.value = "";
+                }
+            }
+        }
+
+        if (categorySelect) categorySelect.addEventListener("change", syncFundingRules);
+        if (fundingSelect) fundingSelect.addEventListener("change", syncFundingRules);
+        syncFundingRules();
+
+        if (leaseSelect && unitSelect) {
+            leaseSelect.addEventListener("change", function () {
+                const selectedOpt = this.options[this.selectedIndex];
+                const unitId = selectedOpt ? selectedOpt.getAttribute("data-unit-id") : "";
+                if (unitId) {
+                    unitSelect.value = unitId;
+                }
+                setFieldError(leaseSelect, document.getElementById("leaseError"), "");
+            });
+        }
+
+        if (propertySelect) {
+            propertySelect.addEventListener("change", function () {
+                setFieldError(propertySelect, document.getElementById("propertyError"), "");
+                filterUnitsAndLeases();
+                if (this.value && createUrlTemplate) {
+                    expenseForm.action = createUrlTemplate.replace(/\/0\/?$/, "/" + this.value + "/");
+                } else if (initialAction) {
+                    expenseForm.action = initialAction;
+                }
+            });
+        }
+
+        filterUnitsAndLeases();
+
+        if (expenseForm) {
+            expenseForm.addEventListener("submit", function (e) {
+                let firstInvalid = null;
+
+                setFieldError(propertySelect, document.getElementById("propertyError"), "");
+                setFieldError(titleInput, document.getElementById("titleError"), "");
+                setFieldError(amountInput, document.getElementById("amountError"), "");
+                setFieldError(expenseDateInput, document.getElementById("dateError"), "");
+                setFieldError(leaseSelect, document.getElementById("leaseError"), "");
+
+                if (!propertySelect || !propertySelect.value) {
+                    setFieldError(propertySelect, document.getElementById("propertyError"), "Please select a target property.");
+                    firstInvalid = firstInvalid || propertySelect;
+                }
+
+                if (!titleInput || !titleInput.value.trim()) {
+                    setFieldError(titleInput, document.getElementById("titleError"), "Please enter an expense title.");
+                    firstInvalid = firstInvalid || titleInput;
+                }
+
+                const amountVal = amountInput ? parseFloat(amountInput.value) : NaN;
+                if (!amountInput || !amountInput.value.trim() || Number.isNaN(amountVal) || amountVal <= 0) {
+                    setFieldError(amountInput, document.getElementById("amountError"), "Please enter an amount greater than zero.");
+                    firstInvalid = firstInvalid || amountInput;
+                }
+
+                if (!expenseDateInput || !expenseDateInput.value) {
+                    setFieldError(expenseDateInput, document.getElementById("dateError"), "Please select an expense date.");
+                    firstInvalid = firstInvalid || expenseDateInput;
+                }
+
+                if (leaseSelect && leaseSelect.required) {
+                    if (!leaseSelect.value) {
+                        setFieldError(leaseSelect, document.getElementById("leaseError"), "Please select the related tenant lease for a security deposit deduction.");
+                        firstInvalid = firstInvalid || leaseSelect;
+                    } else {
+                        const selectedLeaseOpt = leaseSelect.options[leaseSelect.selectedIndex];
+                        const leaseStatus = (selectedLeaseOpt ? selectedLeaseOpt.getAttribute("data-status") : "").toUpperCase();
+                        if (leaseStatus === "ACTIVE") {
+                            setFieldError(leaseSelect, document.getElementById("leaseError"), "Security deposit deductions apply only to non-active (ended/terminated/expired) leases.");
+                            firstInvalid = firstInvalid || leaseSelect;
+                        }
+                    }
+                }
+
+                if (firstInvalid) {
+                    e.preventDefault();
+                    firstInvalid.focus();
+                    return;
+                }
+
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.innerText = "Saving Expense...";
+                    submitBtn.style.opacity = "0.75";
+                }
+            });
+        }
+    });
+</script>
+{% endblock %}

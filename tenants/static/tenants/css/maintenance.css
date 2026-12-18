@@ -1,0 +1,649 @@
+/* =========================================================
+   PROPERTYPRO TENANT MAINTENANCE - RESPONSIVE THEME
+   ========================================================= */
+
+*,
+*::before,
+*::after {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+html {
+    -webkit-text-size-adjust: 100%;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+        Roboto, Helvetica, Arial, sans-serif;
+    background: #f4f6fb;
+    color: #1f2937;
+    overflow-x: hidden;
+}
+
+body.drawer-open {
+    overflow: hidden;
+}
+
+/* =========================================================
+   MAIN LAYOUT & SIDEBAR (DARK THEME)
+   ========================================================= */
+
+.tenant-layout {
+    display: flex;
+    min-height: 100dvh;
+    width: 100%;
+}
+
+.sidebar {
+    width: 250px;
+    flex-shrink: 0;
+    background: #0b132a;
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 1050;
+    overflow-y: auto;
+    transition: transform 0.25s ease, width 0.2s ease;
+}
+
+.sidebar-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(11, 19, 42, 0.55);
+    z-index: 1040;
+}
+
+.sidebar-backdrop.active {
+    display: block;
+}
+
+.sidebar-logo {
+    min-height: 70px;
+    display: flex;
+    align-items: center;
+    padding: 14px 18px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.logo-text {
+    min-width: 0;
+    flex: 1;
+}
+
+.logo-icon {
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    background: #2563eb;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+    margin-right: 12px;
+}
+
+.logo-text h2 {
+    font-size: 16px;
+    font-weight: 700;
+    color: #ffffff;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.logo-text span {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    color: #9ca3af;
+}
+
+.sidebar-close {
+    display: none;
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: #e5e7eb;
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.sidebar-nav {
+    flex: 1;
+    padding: 16px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.nav-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    color: #9ca3af;
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: all 0.2s ease;
+}
+
+.nav-item:hover {
+    background: rgba(255, 255, 255, 0.05);
+    color: #ffffff;
+}
+
+.nav-item.active {
+    background: #2563eb;
+    color: #ffffff;
+    font-weight: 600;
+}
+
+.nav-icon {
+    width: 20px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+}
+
+.nav-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sidebar-bottom {
+    padding: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.nav-item.logout {
+    color: #f87171;
+}
+
+.nav-item.logout:hover {
+    color: #ef4444;
+    background: rgba(239, 68, 68, 0.1);
+}
+
+/* =========================================================
+   MAIN CONTENT & TOP HEADER
+   ========================================================= */
+
+.main-content {
+    flex: 1;
+    min-width: 0;
+    margin-left: 250px;
+    min-height: 100dvh;
+}
+
+.top-header {
+    min-height: 70px;
+    background: #ffffff;
+    border-bottom: 1px solid #e5e7eb;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 10px clamp(16px, 2.5vw, 32px);
+}
+
+.header-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.page-heading {
+    min-width: 0;
+}
+
+.page-heading h1 {
+    font-size: clamp(18px, 2vw, 20px);
+    font-weight: 700;
+    color: #111827;
+}
+
+.page-heading p {
+    margin-top: 2px;
+    font-size: 12px;
+    color: #6b7280;
+}
+
+.menu-toggle {
+    display: none;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border: 1px solid #e5e7eb;
+    background: #ffffff;
+    color: #111827;
+    border-radius: 8px;
+    font-size: 18px;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+}
+
+.menu-toggle:hover {
+    background: #f9fafb;
+}
+
+.header-user {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+}
+
+.user-avatar {
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: #2563eb;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.user-details {
+    display: flex;
+    flex-direction: column;
+    max-width: 160px;
+}
+
+.user-details strong {
+    font-size: 12px;
+    color: #111827;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.user-details span {
+    margin-top: 1px;
+    font-size: 11px;
+    color: #6b7280;
+}
+
+.page-content {
+    padding: clamp(16px, 2.5vw, 28px) clamp(16px, 2.5vw, 32px) 40px;
+}
+
+/* =========================================================
+   ACTION BAR & BUTTONS
+   ========================================================= */
+
+.page-actions-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-bottom: 22px;
+}
+
+.actions-meta h2 {
+    font-size: 18px;
+    font-weight: 700;
+    color: #111827;
+}
+
+.actions-meta span {
+    font-size: 12px;
+    color: #6b7280;
+}
+
+.actions-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 42px;
+    background: #2563eb;
+    color: #ffffff;
+    padding: 10px 18px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    border: none;
+    cursor: pointer;
+    transition: background 0.2s ease;
+}
+
+.btn-primary:hover {
+    background: #1d4ed8;
+}
+
+/* =========================================================
+   MAINTENANCE REQUEST CARDS
+   ========================================================= */
+
+.maintenance-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+.request-card {
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
+    min-width: 0;
+}
+
+.card-header {
+    padding: 16px 22px;
+    border-bottom: 1px solid #f3f4f6;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.header-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    min-width: 0;
+}
+
+.header-title h3 {
+    font-size: 16px;
+    font-weight: 700;
+    color: #111827;
+    overflow-wrap: anywhere;
+}
+
+.category-badge {
+    background: #f3f4f6;
+    color: #4b5563;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 6px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+}
+
+.card-body {
+    padding: 18px 22px;
+}
+
+.card-body .description {
+    font-size: 14px;
+    color: #374151;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+/* =========================================================
+   STATUS BADGES & PRIORITY TAGS
+   ========================================================= */
+
+.status-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 5px 12px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.status-pending {
+    background: #fef3c7;
+    color: #d97706;
+}
+
+.status-in_progress {
+    background: #eff6ff;
+    color: #2563eb;
+}
+
+.status-resolved {
+    background: #ecfdf5;
+    color: #059669;
+}
+
+.status-cancelled {
+    background: #f3f4f6;
+    color: #6b7280;
+}
+
+.priority-tag {
+    font-size: 13px;
+}
+
+.priority-low {
+    color: #059669;
+}
+
+.priority-medium {
+    color: #d97706;
+}
+
+.priority-high,
+.priority-urgent {
+    color: #dc2626;
+}
+
+/* =========================================================
+   DETAILS GRID & MANAGEMENT NOTES
+   ========================================================= */
+
+.details-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    background: #fafafa;
+    border-top: 1px solid #f3f4f6;
+}
+
+.detail-item {
+    padding: 15px 22px;
+    min-width: 0;
+    border-right: 1px solid #f3f4f6;
+}
+
+.detail-item:last-child {
+    border-right: none;
+}
+
+.detail-label {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 11px;
+    color: #6b7280;
+    font-weight: 500;
+}
+
+.detail-item strong {
+    display: block;
+    color: #111827;
+    font-size: 13px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.manager-notes {
+    padding: 16px 22px;
+    background: #eff6ff;
+    border-top: 1px solid #dbeafe;
+}
+
+.manager-notes strong {
+    display: block;
+    font-size: 12px;
+    color: #1e40af;
+    margin-bottom: 4px;
+}
+
+.manager-notes p {
+    font-size: 13px;
+    color: #1e3a8a;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+/* =========================================================
+   MESSAGES & EMPTY STATE
+   ========================================================= */
+
+.messages-container {
+    margin-bottom: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.alert {
+    padding: 12px 16px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.alert-success {
+    background: #ecfdf5;
+    color: #065f46;
+    border: 1px solid #a7f3d0;
+}
+
+.empty-state-card {
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    padding: clamp(28px, 5vw, 48px) 20px;
+    text-align: center;
+}
+
+.empty-icon {
+    font-size: 36px;
+    margin-bottom: 12px;
+}
+
+.empty-state-card h3 {
+    font-size: 18px;
+    font-weight: 700;
+    color: #111827;
+}
+
+.empty-state-card p {
+    font-size: 13px;
+    color: #6b7280;
+    margin: 6px 0 20px;
+}
+
+/* =========================================================
+   RESPONSIVE DESIGN
+   ========================================================= */
+
+@media (max-width: 1000px) {
+    .details-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 768px) {
+    .menu-toggle,
+    .sidebar-close {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .sidebar {
+        width: 260px;
+        transform: translateX(-100%);
+    }
+
+    .sidebar.open {
+        transform: translateX(0);
+    }
+
+    .main-content {
+        margin-left: 0;
+        width: 100%;
+    }
+
+    .top-header {
+        padding: 10px 16px;
+    }
+
+    .user-details {
+        display: none;
+    }
+
+    .page-content {
+        padding: 16px;
+    }
+
+    .page-actions-bar {
+        align-items: stretch;
+    }
+
+    .actions-buttons,
+    .actions-buttons .btn-primary {
+        width: 100%;
+    }
+
+    .card-header,
+    .card-body,
+    .manager-notes {
+        padding-left: 16px;
+        padding-right: 16px;
+    }
+
+    .details-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .detail-item {
+        padding: 14px 16px;
+        border-right: none;
+        border-bottom: 1px solid #f3f4f6;
+    }
+
+    .detail-item:last-child {
+        border-bottom: none;
+    }
+}

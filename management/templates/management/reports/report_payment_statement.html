@@ -1,0 +1,343 @@
+{% extends "management/base.html" %}
+{% load humanize %}
+
+{% block title %}Payment Statement | PropertyPro{% endblock %}
+
+{% block extra_css %}
+<style>
+    .report-wrap {
+        max-width: 1200px;
+        margin: 0 auto;
+    }
+
+    .report-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 20px;
+    }
+
+    .report-title {
+        margin: 0;
+        font-size: 1.5rem;
+        font-weight: 700;
+        color: #0f172a;
+    }
+
+    .report-subtitle {
+        margin: 4px 0 0;
+        font-size: 0.9rem;
+        color: #64748b;
+    }
+
+    .summary-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 16px;
+        margin-bottom: 20px;
+    }
+
+    .summary-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 16px 20px;
+        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }
+
+    .summary-label {
+        font-size: 0.78rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #64748b;
+        margin-bottom: 6px;
+    }
+
+    .summary-value {
+        font-size: 1.35rem;
+        font-weight: 700;
+        color: #0f172a;
+    }
+
+    .panel-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+        margin-bottom: 20px;
+        overflow: hidden;
+    }
+
+    .filter-form {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr) auto;
+        gap: 12px;
+        padding: 16px 20px;
+        align-items: end;
+    }
+
+    .filter-field label {
+        display: block;
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: #334155;
+        margin-bottom: 4px;
+    }
+
+    .filter-control {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 8px 10px;
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        font-size: 0.86rem;
+        background: #f8fafc;
+        color: #0f172a;
+    }
+
+    .filter-control:focus {
+        border-color: #2563eb;
+        background: #ffffff;
+        outline: none;
+    }
+
+    .btn-action {
+        padding: 9px 16px;
+        border-radius: 8px;
+        border: 1px solid #2563eb;
+        background: #2563eb;
+        color: #ffffff;
+        font-weight: 600;
+        font-size: 0.86rem;
+        cursor: pointer;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+    }
+
+    .btn-secondary-outline {
+        padding: 8px 14px;
+        border-radius: 8px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #334155;
+        font-weight: 600;
+        font-size: 0.85rem;
+        cursor: pointer;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+    }
+
+    .table-responsive {
+        width: 100%;
+        overflow-x: auto;
+    }
+
+    .report-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.88rem;
+    }
+
+    .report-table th {
+        background: #f8fafc;
+        color: #475569;
+        font-size: 0.75rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        text-align: left;
+        padding: 12px 14px;
+        border-bottom: 1px solid #e2e8f0;
+        white-space: nowrap;
+    }
+
+    .report-table td {
+        padding: 12px 14px;
+        border-bottom: 1px solid #f1f5f9;
+        color: #0f172a;
+    }
+
+    .report-table tr:last-child td {
+        border-bottom: none;
+    }
+
+    .text-right {
+        text-align: right !important;
+    }
+
+    .status-badge {
+        display: inline-block;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    .status-badge.completed {
+        background: #dcfce7;
+        color: #166534;
+    }
+
+    .status-badge.pending {
+        background: #fef3c7;
+        color: #92400e;
+    }
+
+    .status-badge.failed {
+        background: #fee2e2;
+        color: #991b1b;
+    }
+
+    @media (max-width: 1050px) {
+        .summary-grid,
+        .filter-form {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="report-wrap">
+    <div class="report-header">
+        <div>
+            <h1 class="report-title">Payment Statement</h1>
+            <p class="report-subtitle">Chronological ledger of tenant rent, utility, and deposit payments received.</p>
+        </div>
+        <div class="no-print" style="display:flex; gap:8px;">
+            <button type="button" onclick="window.print()" class="btn-secondary-outline">Print Report</button>
+        </div>
+    </div>
+
+    <div class="summary-grid">
+        <div class="summary-card">
+            <div class="summary-label">Total Collected</div>
+            <div class="summary-value">KSh {{ total_collected|floatformat:2|intcomma }}</div>
+        </div>
+        <div class="summary-card">
+            <div class="summary-label">Pending / Unconfirmed</div>
+            <div class="summary-value">KSh {{ total_pending|floatformat:2|intcomma }}</div>
+        </div>
+        <div class="summary-card">
+            <div class="summary-label">Transactions</div>
+            <div class="summary-value">{{ payment_count|intcomma }}</div>
+        </div>
+    </div>
+
+    <div class="panel-card no-print">
+        <form method="get" id="paymentStatementFilterForm" class="filter-form">
+            <div class="filter-field">
+                <label for="filterProperty">Property</label>
+                <select name="property" id="filterProperty" class="filter-control">
+                    <option value="">All Properties</option>
+                    {% for prop in properties %}
+                        <option value="{{ prop.pk }}" {% if selected_property_id == prop.pk|stringformat:"s" %}selected{% endif %}>
+                            {{ prop.name }}
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="filter-field">
+                <label for="filterDateFrom">From Date</label>
+                <input type="date" name="date_from" id="filterDateFrom" value="{{ date_from }}" class="filter-control">
+            </div>
+
+            <div class="filter-field">
+                <label for="filterDateTo">To Date</label>
+                <input type="date" name="date_to" id="filterDateTo" value="{{ date_to }}" class="filter-control">
+            </div>
+
+            <div class="filter-field">
+                <label for="filterMethod">Method</label>
+                <select name="method" id="filterMethod" class="filter-control">
+                    <option value="">All Methods</option>
+                    <option value="MPESA" {% if method_filter == "MPESA" %}selected{% endif %}>M-Pesa</option>
+                    <option value="BANK" {% if method_filter == "BANK" %}selected{% endif %}>Bank Transfer</option>
+                    <option value="CASH" {% if method_filter == "CASH" %}selected{% endif %}>Cash</option>
+                </select>
+            </div>
+
+            <div class="filter-field">
+                <label for="filterSearch">Ref / Unit / Tenant</label>
+                <input type="text" name="q" id="filterSearch" value="{{ search_query }}" placeholder="e.g. QK12..., 101, name" class="filter-control">
+            </div>
+
+            <div style="display:flex; gap:8px;">
+                <button type="submit" class="btn-action">Filter</button>
+                <a href="{% url 'report-payment-statement' %}" class="btn-secondary-outline">Reset</a>
+            </div>
+        </form>
+    </div>
+
+    <div class="panel-card">
+        <div class="table-responsive">
+            <table class="report-table">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Property</th>
+                        <th>Unit</th>
+                        <th>Tenant</th>
+                        <th>Method</th>
+                        <th>Reference #</th>
+                        <th class="text-right">Amount</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in rows %}
+                        <tr>
+                            <td>{% if row.date %}{{ row.date|date:"d M Y" }}{% else %}—{% endif %}</td>
+                            <td>{{ row.property_name }}</td>
+                            <td><strong>{{ row.unit_number }}</strong></td>
+                            <td>{{ row.tenant_name }}</td>
+                            <td>{{ row.method }}</td>
+                            <td><code>{{ row.reference }}</code></td>
+                            <td class="text-right"><strong>KSh {{ row.amount|floatformat:2|intcomma }}</strong></td>
+                            <td>
+                                <span class="status-badge {{ row.status_badge }}">
+                                    {{ row.status_display }}
+                                </span>
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="8" style="text-align:center; padding: 32px; color:#64748b;">
+                                No payment records match the current filter.
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const form = document.getElementById("paymentStatementFilterForm");
+        const propSelect = document.getElementById("filterProperty");
+        const methodSelect = document.getElementById("filterMethod");
+
+        [propSelect, methodSelect].forEach(function (el) {
+            if (el && form) {
+                el.addEventListener("change", function () {
+                    if (typeof form.requestSubmit === "function") {
+                        form.requestSubmit();
+                    } else {
+                        form.submit();
+                    }
+                });
+            }
+        });
+    });
+</script>
+{% endblock %}

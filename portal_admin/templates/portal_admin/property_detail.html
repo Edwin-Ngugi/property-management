@@ -1,0 +1,693 @@
+{% extends 'portal_admin/base.html' %}
+{% load static humanize %}
+
+{% block title %}{{ property.name }} | Admin Portal{% endblock %}
+
+{% block extra_css %}
+<style>
+    .metric-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 1.15rem 1.25rem;
+        height: 100%;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+    }
+    .metric-card .label {
+        font-size: 0.72rem;
+        font-weight: 700;
+        color: #64748b;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+    }
+    .metric-card .value {
+        font-size: 1.65rem;
+        font-weight: 700;
+        color: #0f172a;
+        margin-top: 4px;
+        line-height: 1.2;
+    }
+    .metric-card .subtext {
+        font-size: 0.78rem;
+        color: #64748b;
+        margin-top: 4px;
+    }
+    .property-img-placeholder {
+        background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+        border: 1px dashed #cbd5e1;
+        border-radius: 8px;
+        padding: 2rem 1rem;
+        text-align: center;
+        color: #64748b;
+    }
+    .mpesa-subpanel {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 1rem 1.15rem;
+    }
+    .mpesa-subpanel-title {
+        font-size: 0.78rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #475569;
+        margin-bottom: 0.85rem;
+    }
+    .section-tabs .nav-link {
+        color: #475569;
+        font-weight: 600;
+        font-size: 0.9rem;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        padding: 0.5rem 1rem;
+    }
+    .section-tabs .nav-link.active {
+        background-color: #0f172a;
+        color: #ffffff;
+    }
+    .unit-table th {
+        font-size: 0.75rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #475569;
+        background-color: #f8fafc;
+        border-bottom: 1px solid #e2e8f0;
+        padding-top: 0.75rem;
+        padding-bottom: 0.75rem;
+    }
+    .unit-table td {
+        padding-top: 0.7rem;
+        padding-bottom: 0.7rem;
+        font-size: 0.875rem;
+    }
+    .badge-vacant {
+        background-color: #f1f5f9;
+        color: #334155;
+        border: 1px solid #cbd5e1;
+        font-weight: 600;
+    }
+    .badge-occupied {
+        background-color: #dcfce7;
+        color: #15803d;
+        border: 1px solid #bbf7d0;
+        font-weight: 600;
+    }
+    .badge-maintenance {
+        background-color: #fef3c7;
+        color: #b45309;
+        border: 1px solid #fde68a;
+        font-weight: 600;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid p-0">
+    <!-- Header -->
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-3 mb-4">
+        <div>
+            <div class="d-flex align-items-center gap-2 mb-1">
+                <a href="{% url 'admin_properties_list' %}" class="text-decoration-none text-muted small fw-medium">&larr; Properties</a>
+                <span class="text-muted small">/</span>
+                <span class="badge bg-light text-dark border">{{ property.get_category_display }}</span>
+            </div>
+            <h2 class="h3 mb-1 text-dark fw-bold">{{ property.name }}</h2>
+            <p class="text-muted mb-0 small">{{ property.address }}{% if property.city %}, {{ property.city }}{% endif %}</p>
+        </div>
+        <div class="d-flex gap-2">
+            <a href="{% url 'admin_property_edit' property.id %}" class="btn btn-outline-secondary">Edit Property</a>
+            <a href="{% url 'admin_add_unit' property.id %}" class="btn btn-primary">+ Add Unit</a>
+        </div>
+    </div>
+
+    <!-- Quick Stats -->
+    <div class="row g-3 mb-4">
+        <div class="col-sm-6 col-xl-3">
+            <div class="metric-card">
+                <div class="label">Total Units</div>
+                <div class="value">{{ total_units|default:"0" }}</div>
+                <div class="subtext">Registered inventory</div>
+            </div>
+        </div>
+        <div class="col-sm-6 col-xl-3">
+            <div class="metric-card">
+                <div class="label">Occupied Units</div>
+                <div class="value text-success">{{ occupied_units|default:"0" }}</div>
+                <div class="subtext">Active tenancies</div>
+            </div>
+        </div>
+        <div class="col-sm-6 col-xl-3">
+            <div class="metric-card">
+                <div class="label">Vacant Units</div>
+                <div class="value">{{ vacant_units|default:"0" }}</div>
+                <div class="subtext">Ready for allocation</div>
+            </div>
+        </div>
+        <div class="col-sm-6 col-xl-3">
+            <div class="metric-card">
+                <div class="label">Est. Revenue</div>
+                <div class="value">KES {{ est_occupied_rent|floatformat:2|intcomma|default:"0.00" }}</div>
+                <div class="subtext">Potential: KES {{ total_potential_rent|floatformat:2|intcomma|default:"0.00" }}</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Full-Width Section Switcher & Unit Filter Bar -->
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-3">
+        <ul class="nav nav-pills section-tabs gap-2" id="propertySectionTabs" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link active" id="tab-units-btn" data-bs-toggle="pill"
+                        data-bs-target="#pane-units" type="button" role="tab">
+                    Units Inventory ({{ units.count }})
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" id="tab-mpesa-btn" data-bs-toggle="pill"
+                        data-bs-target="#pane-mpesa" type="button" role="tab">
+                    M-Pesa Configuration <span id="tab-mpesa-dot" class="badge bg-secondary ms-1">•</span>
+                </button>
+            </li>
+        </ul>
+
+        <div class="d-flex gap-2" id="unitFilterControls">
+            <input type="text" id="unitSearchInput" class="form-control form-control-sm" placeholder="Search unit #..." style="width: 170px;">
+            <select id="unitStatusFilter" class="form-select form-select-sm" style="width: 140px;">
+                <option value="ALL">All Statuses</option>
+                <option value="VACANT">Vacant</option>
+                <option value="OCCUPIED">Occupied</option>
+                <option value="MAINTENANCE">Maintenance</option>
+            </select>
+        </div>
+    </div>
+
+    <!-- Aligned 2-Column Content Grid -->
+    <div class="row g-4 align-items-start">
+        <!-- Main Column -->
+        <div class="col-lg-8">
+            <div class="tab-content" id="propertySectionContent">
+                <!-- Units Tab -->
+                <div class="tab-pane fade show active" id="pane-units" role="tabpanel">
+                    <div class="card shadow-sm border">
+                        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center border-bottom">
+                            <h6 class="mb-0 fw-bold">Units Inventory</h6>
+                            <span class="badge bg-light text-dark border" id="visibleUnitsCount">{{ units.count }} Registered</span>
+                        </div>
+                        <div class="card-body p-0">
+                            <div class="table-responsive" style="max-height: 540px; overflow-y: auto;">
+                                <table class="table table-hover align-middle mb-0 unit-table" id="unitsTable">
+                                    <thead class="sticky-top">
+                                        <tr>
+                                            <th class="ps-3">Unit Name / No</th>
+                                            <th>Type</th>
+                                            <th>Status</th>
+                                            <th class="text-end">Monthly Rent</th>
+                                            <th class="text-end">Water/Elec Dep.</th>
+                                            <th class="text-end">1-Month Dep.</th>
+                                            <th class="text-end pe-3">Action</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for unit in units %}
+                                            <tr data-unit-number="{{ unit.unit_number|lower }}" data-status="{{ unit.status }}">
+                                                <td class="ps-3 fw-bold text-dark">{{ unit.unit_number }}</td>
+                                                <td class="text-muted">{{ unit.get_unit_type_display }}</td>
+                                                <td>
+                                                    {% if unit.status == "OCCUPIED" %}
+                                                        <span class="badge badge-occupied">Occupied</span>
+                                                    {% elif unit.status == "VACANT" %}
+                                                        <span class="badge badge-vacant">Vacant</span>
+                                                    {% else %}
+                                                        <span class="badge badge-maintenance">{{ unit.get_status_display }}</span>
+                                                    {% endif %}
+                                                </td>
+                                                <td class="text-end fw-medium">KES {{ unit.monthly_rent|floatformat:2|intcomma }}</td>
+                                                <td class="text-end text-muted">KES {{ unit.water_electricity_deposit|floatformat:2|intcomma }}</td>
+                                                <td class="text-end text-muted">KES {{ unit.one_month_deposit|floatformat:2|intcomma }}</td>
+                                                <td class="text-end pe-3">
+                                                    <a href="{% url 'admin_unit_edit' unit.id %}" class="btn btn-sm btn-outline-secondary">Edit</a>
+                                                </td>
+                                            </tr>
+                                        {% empty %}
+                                            <tr>
+                                                <td colspan="7" class="text-center py-4 text-muted">
+                                                    No units configured for this property yet.
+                                                </td>
+                                            </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- M-Pesa Configuration Tab -->
+                <div class="tab-pane fade" id="pane-mpesa" role="tabpanel">
+                    <div class="card shadow-sm border" id="admin-mpesa-config-card">
+                        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center border-bottom flex-wrap gap-2">
+                            <div>
+                                <h6 class="mb-0 fw-bold">M-Pesa Rent Collection Configuration</h6>
+                                <small class="text-muted">Post-registration Daraja setup for <strong>{{ property.name }}</strong> (Admin-only write access).</small>
+                            </div>
+                            <span id="admin-mpesa-status" class="badge bg-secondary">Checking…</span>
+                        </div>
+                        <div class="card-body">
+                            <form id="admin-mpesa-config-form" data-property-id="{{ property.id }}">
+                                {% csrf_token %}
+
+                                <!-- Group 1: Account & Routing -->
+                                <div class="mpesa-subpanel mb-3">
+                                    <div class="mpesa-subpanel-title">1. Payment Channel, Account Reference &amp; Callback</div>
+                                    <div class="row g-3">
+                                        <div class="col-sm-6">
+                                            <label for="admin-mpesa-account-type" class="form-label fw-semibold small mb-1">Account Type</label>
+                                            <select id="admin-mpesa-account-type" name="account_type" class="form-select form-select-sm" required>
+                                                <option value="PAYBILL">PayBill</option>
+                                                <option value="TILL">Till / Buy Goods</option>
+                                            </select>
+                                        </div>
+
+                                        <div class="col-sm-6">
+                                            <label for="admin-mpesa-environment" class="form-label fw-semibold small mb-1">Daraja Environment</label>
+                                            <select id="admin-mpesa-environment" name="environment" class="form-select form-select-sm" required>
+                                                <option value="SANDBOX">Sandbox (Testing)</option>
+                                                <option value="PRODUCTION">Production (Live Payments)</option>
+                                            </select>
+                                        </div>
+
+                                        <div class="col-sm-6">
+                                            <label for="admin-mpesa-shortcode" class="form-label fw-semibold small mb-1">Business Shortcode</label>
+                                            <input id="admin-mpesa-shortcode" name="business_shortcode" type="text"
+                                                   class="form-control form-control-sm" inputmode="numeric" maxlength="10"
+                                                   autocomplete="off" placeholder="e.g. 174379 or 247247" required>
+                                            <div class="form-text">Daraja BusinessShortCode / PayBill for this property.</div>
+                                        </div>
+
+                                        <div class="col-sm-6" id="admin-mpesa-till-field" hidden>
+                                            <label for="admin-mpesa-till-number" class="form-label fw-semibold small mb-1">Till Number</label>
+                                            <input id="admin-mpesa-till-number" name="till_number" type="text"
+                                                   class="form-control form-control-sm" inputmode="numeric" maxlength="10"
+                                                   autocomplete="off" placeholder="e.g. 5123456">
+                                            <div class="form-text">Required when Account Type is Till.</div>
+                                        </div>
+
+                                        <div class="col-sm-6">
+                                            <label for="admin-mpesa-account-ref-template" class="form-label fw-semibold small mb-1">Account Reference Template</label>
+                                            <input id="admin-mpesa-account-ref-template" name="account_reference_template" type="text"
+                                                   class="form-control form-control-sm" maxlength="64"
+                                                   autocomplete="off" placeholder="e.g. 330775#{unit_number}">
+                                            <div class="form-text">
+                                                Supports <code>{unit_number}</code>, <code>{invoice_number}</code>, or <code>{property_id}</code>. Leave blank to default to <code>{invoice_number}</code>.
+                                                Example preview (Unit <code>A12</code>): <strong id="admin-mpesa-ref-preview">INV-000001</strong>
+                                            </div>
+                                        </div>
+
+                                        <div class="col-12">
+                                            <label for="admin-mpesa-callback-url" class="form-label fw-semibold small mb-1">Callback URL</label>
+                                            <input id="admin-mpesa-callback-url" name="callback_url" type="url"
+                                                   class="form-control form-control-sm"
+                                                   placeholder="https://your-domain.com/api/payments/mpesa/callback/">
+                                            <div class="form-text">Must be publicly reachable over HTTPS for Safaricom callbacks.</div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Group 2: Daraja Credentials -->
+                                <div class="mpesa-subpanel mb-3">
+                                    <div class="mpesa-subpanel-title">2. Daraja API Credentials (Write-Only)</div>
+                                    <div class="row g-3">
+                                        <div class="col-sm-6">
+                                            <label for="admin-mpesa-consumer-key" class="form-label fw-semibold small mb-1">Consumer Key</label>
+                                            <input id="admin-mpesa-consumer-key" name="consumer_key" type="password"
+                                                   class="form-control form-control-sm" autocomplete="new-password"
+                                                   placeholder="Enter consumer key">
+                                        </div>
+
+                                        <div class="col-sm-6">
+                                            <label for="admin-mpesa-consumer-secret" class="form-label fw-semibold small mb-1">Consumer Secret</label>
+                                            <input id="admin-mpesa-consumer-secret" name="consumer_secret" type="password"
+                                                   class="form-control form-control-sm" autocomplete="new-password"
+                                                   placeholder="Enter consumer secret">
+                                        </div>
+
+                                        <div class="col-12">
+                                            <label for="admin-mpesa-passkey" class="form-label fw-semibold small mb-1">Lipa Na M-Pesa Passkey</label>
+                                            <input id="admin-mpesa-passkey" name="passkey" type="password"
+                                                   class="form-control form-control-sm" autocomplete="new-password"
+                                                   placeholder="Enter passkey">
+                                        </div>
+                                    </div>
+                                    <div class="form-text mt-2">
+                                        Leave blank when updating an existing configuration to keep saved credentials. Saved secrets are never displayed.
+                                    </div>
+                                </div>
+
+                                <!-- Group 3: Activation & Save -->
+                                <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 pt-1">
+                                    <div class="form-check">
+                                        <input id="admin-mpesa-is-active" name="is_active" class="form-check-input" type="checkbox" checked>
+                                        <label class="form-check-label fw-semibold small" for="admin-mpesa-is-active">
+                                            Enable M-Pesa rent collection for this property
+                                        </label>
+                                    </div>
+
+                                    <button id="admin-mpesa-save-btn" type="submit" class="btn btn-primary btn-sm px-3 py-2 fw-semibold">
+                                        Save M-Pesa Configuration
+                                    </button>
+                                </div>
+
+                                <div id="admin-mpesa-message" class="mt-3 small" role="status" aria-live="polite"></div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Sidebar Column: Property Metadata -->
+        <div class="col-lg-4">
+            <div class="card shadow-sm border mb-3">
+                <div class="card-header bg-white py-3 border-bottom">
+                    <h6 class="mb-0 fw-bold">Overview &amp; Details</h6>
+                </div>
+                <div class="card-body">
+                    {% if property.image %}
+                        <img src="{{ property.image.url }}"
+                             alt="{{ property.name }}"
+                             class="img-fluid rounded mb-3 border w-100"
+                             style="max-height: 200px; object-fit: cover;"
+                             onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
+                        <div class="property-img-placeholder mb-3" style="display: none;">
+                            <i class="bi bi-building fs-2 d-block mb-1"></i>
+                            <span class="small">No image available</span>
+                        </div>
+                    {% else %}
+                        <div class="property-img-placeholder mb-3">
+                            <i class="bi bi-building fs-2 d-block mb-1"></i>
+                            <span class="small">No image uploaded</span>
+                        </div>
+                    {% endif %}
+
+                    <ul class="list-group list-group-flush small">
+                        <li class="list-group-item d-flex justify-content-between px-0">
+                            <span class="text-muted">Company:</span>
+                            <span class="fw-semibold">{{ property.company.name|default:"Unassigned" }}</span>
+                        </li>
+                        <li class="list-group-item d-flex justify-content-between px-0">
+                            <span class="text-muted">Category:</span>
+                            <span class="fw-semibold">{{ property.get_category_display }}</span>
+                        </li>
+                        <li class="list-group-item d-flex justify-content-between px-0">
+                            <span class="text-muted">City:</span>
+                            <span class="fw-semibold">{{ property.city }}</span>
+                        </li>
+                        <li class="list-group-item d-flex justify-content-between px-0">
+                            <span class="text-muted">Registered On:</span>
+                            <span class="fw-semibold">{{ property.created_at|date:"M d, Y" }}</span>
+                        </li>
+                    </ul>
+
+                    {% if property.description %}
+                        <div class="mt-3 pt-3 border-top">
+                            <span class="fw-semibold small d-block mb-1">Description</span>
+                            <p class="text-muted small mb-0">{{ property.description }}</p>
+                        </div>
+                    {% endif %}
+                </div>
+            </div>
+
+            {% if unit_summary %}
+            <div class="card shadow-sm border">
+                <div class="card-header bg-white py-3 border-bottom">
+                    <h6 class="mb-0 fw-bold">Allocation Breakdown</h6>
+                </div>
+                <div class="card-body py-2">
+                    {% for item in unit_summary %}
+                        <div class="d-flex justify-content-between align-items-center py-2 {% if not forloop.last %}border-bottom{% endif %} small">
+                            <span class="fw-medium text-dark">{{ item.unit_type_display|default:item.unit_type }}</span>
+                            <span class="badge bg-light text-dark border">{{ item.count }} units</span>
+                        </div>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+    // 1. Units table client-side search & status filter
+    const searchInput = document.getElementById("unitSearchInput");
+    const statusFilter = document.getElementById("unitStatusFilter");
+    const filterControls = document.getElementById("unitFilterControls");
+    const tableRows = document.querySelectorAll("#unitsTable tbody tr[data-unit-number]");
+    const countBadge = document.getElementById("visibleUnitsCount");
+
+    function filterUnits() {
+        const query = (searchInput?.value || "").trim().toLowerCase();
+        const status = statusFilter?.value || "ALL";
+        let visible = 0;
+
+        tableRows.forEach(row => {
+            const unitNum = row.getAttribute("data-unit-number") || "";
+            const rowStatus = row.getAttribute("data-status") || "";
+            const matchesQuery = !query || unitNum.includes(query);
+            const matchesStatus = status === "ALL" || rowStatus === status;
+
+            if (matchesQuery && matchesStatus) {
+                row.style.display = "";
+                visible++;
+            } else {
+                row.style.display = "none";
+            }
+        });
+
+        if (countBadge) {
+            countBadge.textContent = `${visible} Showing`;
+        }
+    }
+
+    searchInput?.addEventListener("input", filterUnits);
+    statusFilter?.addEventListener("change", filterUnits);
+
+    // Hide unit filter controls when switching to the M-Pesa tab
+    document.getElementById("tab-units-btn")?.addEventListener("shown.bs.tab", () => {
+        if (filterControls) filterControls.style.visibility = "visible";
+    });
+    document.getElementById("tab-mpesa-btn")?.addEventListener("shown.bs.tab", () => {
+        if (filterControls) filterControls.style.visibility = "hidden";
+    });
+
+    // 2. M-Pesa Configuration logic
+    const form = document.getElementById("admin-mpesa-config-form");
+    if (!form) return;
+
+    const propertyId = form.dataset.propertyId;
+    const endpoint = `/api/properties/${propertyId}/mpesa-config/`;
+    const statusBadge = document.getElementById("admin-mpesa-status");
+    const tabDot = document.getElementById("tab-mpesa-dot");
+    const messageEl = document.getElementById("admin-mpesa-message");
+    const saveButton = document.getElementById("admin-mpesa-save-btn");
+    const accountType = document.getElementById("admin-mpesa-account-type");
+    const tillField = document.getElementById("admin-mpesa-till-field");
+    const refTemplateInput = document.getElementById("admin-mpesa-account-ref-template");
+    const refPreviewEl = document.getElementById("admin-mpesa-ref-preview");
+    let configurationExists = false;
+
+    function csrfToken() {
+        if (window.PortalAuth && typeof window.PortalAuth.getCsrfToken === "function") {
+            return window.PortalAuth.getCsrfToken();
+        }
+        const item = document.cookie.split("; ").find(row => row.startsWith("csrftoken="));
+        return item ? decodeURIComponent(item.split("=")[1]) : "";
+    }
+
+    function apiHeaders(includeJson = true) {
+        if (window.PortalAuth && typeof window.PortalAuth.buildHeaders === "function") {
+            return window.PortalAuth.buildHeaders(includeJson, "admin");
+        }
+
+        const headers = {};
+        if (includeJson) headers["Content-Type"] = "application/json";
+
+        const token = sessionStorage.getItem("admin_token") || localStorage.getItem("admin_token");
+        if (token) {
+            headers["Authorization"] = token.includes(".") ? `Bearer ${token}` : `Token ${token}`;
+        }
+
+        const csrf = csrfToken();
+        if (csrf) headers["X-CSRFToken"] = csrf;
+        return headers;
+    }
+
+    function setMessage(text, type) {
+        messageEl.textContent = text;
+        messageEl.className = "mt-3 small";
+        if (type === "success") messageEl.classList.add("text-success", "fw-semibold");
+        if (type === "error") messageEl.classList.add("text-danger", "fw-semibold");
+    }
+
+    function syncStatusUi(state, isActive = false) {
+        if (state === "not_configured") {
+            statusBadge.textContent = "Not Configured";
+            statusBadge.className = "badge bg-secondary";
+            if (tabDot) {
+                tabDot.textContent = "Off";
+                tabDot.className = "badge bg-secondary ms-1";
+            }
+        } else if (state === "configured") {
+            statusBadge.textContent = isActive ? "Configured · Active" : "Configured · Disabled";
+            statusBadge.className = isActive ? "badge bg-success" : "badge bg-danger";
+            if (tabDot) {
+                tabDot.textContent = isActive ? "Active" : "Disabled";
+                tabDot.className = isActive ? "badge bg-success ms-1" : "badge bg-danger ms-1";
+            }
+        } else {
+            statusBadge.textContent = "Unable to Check";
+            statusBadge.className = "badge bg-warning text-dark";
+            if (tabDot) {
+                tabDot.textContent = "!";
+                tabDot.className = "badge bg-warning text-dark ms-1";
+            }
+        }
+    }
+
+    function updateAccountFields() {
+        const isTill = accountType.value === "TILL";
+        tillField.hidden = !isTill;
+        document.getElementById("admin-mpesa-till-number").required = isTill;
+    }
+
+    function updateReferencePreview() {
+        if (!refPreviewEl || !refTemplateInput) return;
+        const rawTemplate = refTemplateInput.value.trim();
+        if (!rawTemplate) {
+            refPreviewEl.textContent = "INV-000001";
+            return;
+        }
+        const rendered = rawTemplate
+            .replaceAll("{unit_number}", "A12")
+            .replaceAll("{invoice_number}", "INV-000001")
+            .replaceAll("{property_id}", String(propertyId))
+            .slice(0, 20);
+        refPreviewEl.textContent = rendered || "INV-000001";
+    }
+
+    accountType.addEventListener("change", updateAccountFields);
+    if (refTemplateInput) {
+        refTemplateInput.addEventListener("input", updateReferencePreview);
+    }
+
+    async function loadConfiguration() {
+        try {
+            const response = await fetch(endpoint, {
+                method: "GET",
+                headers: apiHeaders(false),
+                credentials: "same-origin"
+            });
+
+            if (response.status === 404) {
+                configurationExists = false;
+                syncStatusUi("not_configured");
+                updateReferencePreview();
+                return;
+            }
+
+            if (!response.ok) {
+                throw new Error(`Unable to load configuration (${response.status}).`);
+            }
+
+            const data = await response.json();
+            configurationExists = true;
+            accountType.value = data.account_type || "PAYBILL";
+            document.getElementById("admin-mpesa-environment").value = data.environment || "SANDBOX";
+            document.getElementById("admin-mpesa-shortcode").value = data.business_shortcode || "";
+            document.getElementById("admin-mpesa-till-number").value = data.till_number || "";
+            if (refTemplateInput) {
+                refTemplateInput.value = data.account_reference_template || "";
+            }
+            document.getElementById("admin-mpesa-callback-url").value = data.callback_url || "";
+            document.getElementById("admin-mpesa-is-active").checked = Boolean(data.is_active);
+
+            syncStatusUi("configured", Boolean(data.is_active));
+            updateAccountFields();
+            updateReferencePreview();
+        } catch (error) {
+            syncStatusUi("error");
+            setMessage(error.message, "error");
+        }
+    }
+
+    form.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        setMessage("", "");
+        updateAccountFields();
+
+        const payload = {
+            account_type: accountType.value,
+            environment: document.getElementById("admin-mpesa-environment").value,
+            business_shortcode: document.getElementById("admin-mpesa-shortcode").value.trim(),
+            till_number: document.getElementById("admin-mpesa-till-number").value.trim(),
+            account_reference_template: refTemplateInput ? refTemplateInput.value.trim() : "",
+            callback_url: document.getElementById("admin-mpesa-callback-url").value.trim(),
+            is_active: document.getElementById("admin-mpesa-is-active").checked
+        };
+
+        const consumerKey = document.getElementById("admin-mpesa-consumer-key").value.trim();
+        const consumerSecret = document.getElementById("admin-mpesa-consumer-secret").value.trim();
+        const passkey = document.getElementById("admin-mpesa-passkey").value.trim();
+
+        if (consumerKey) payload.consumer_key = consumerKey;
+        if (consumerSecret) payload.consumer_secret = consumerSecret;
+        if (passkey) payload.passkey = passkey;
+
+        if (!configurationExists && (!consumerKey || !consumerSecret || !passkey)) {
+            setMessage("Enter Consumer Key, Consumer Secret, and Passkey when creating the initial M-Pesa configuration.", "error");
+            return;
+        }
+
+        saveButton.disabled = true;
+        saveButton.textContent = "Saving…";
+
+        try {
+            const response = await fetch(endpoint, {
+                method: configurationExists ? "PATCH" : "PUT",
+                headers: apiHeaders(true),
+                credentials: "same-origin",
+                body: JSON.stringify(payload)
+            });
+
+            const data = await response.json().catch(() => ({}));
+
+            if (!response.ok) {
+                const detail = data.detail || Object.entries(data)
+                    .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(", ") : value}`)
+                    .join(" | ") || `Request failed (${response.status}).`;
+                throw new Error(detail);
+            }
+
+            configurationExists = true;
+            syncStatusUi("configured", Boolean(data.is_active));
+            updateReferencePreview();
+            form.querySelectorAll('input[type="password"]').forEach(input => {
+                input.value = "";
+            });
+            setMessage("M-Pesa configuration saved successfully.", "success");
+        } catch (error) {
+            setMessage(error.message, "error");
+        } finally {
+            saveButton.disabled = false;
+            saveButton.textContent = "Save M-Pesa Configuration";
+        }
+    });
+
+    updateAccountFields();
+    updateReferencePreview();
+    loadConfiguration();
+})();
+</script>
+{% endblock %}

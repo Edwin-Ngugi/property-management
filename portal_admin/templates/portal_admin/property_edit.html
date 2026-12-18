@@ -1,0 +1,256 @@
+{% extends 'portal_admin/base.html' %}
+{% load static %}
+
+{% block title %}Edit {{ property.name }} | Admin Portal{% endblock %}
+{% block header_title %}Edit Property{% endblock %}
+
+{% block extra_css %}
+<style>
+    .form-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+    }
+    .form-section-title {
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        color: #64748b;
+        text-transform: uppercase;
+    }
+    .unit-type-card {
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 12px;
+        transition: all 0.2s ease-in-out;
+        background: #f8fafc;
+    }
+    .unit-type-card.active {
+        border-color: #0d6efd;
+        background: #ffffff;
+        box-shadow: 0 2px 4px rgba(13, 110, 253, 0.08);
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid p-0" style="max-width: 900px;">
+    <!-- Header -->
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+        <div>
+            <h2 class="h3 mb-1 text-dark fw-bold">Edit {{ property.name }}</h2>
+            <p class="text-muted mb-0">Update asset details, location, water billing mode, deposits, and unit allocations.</p>
+        </div>
+        <a href="{% url 'admin_property_detail' property.pk %}" class="btn btn-outline-secondary btn-sm px-3">
+            &larr; Back to {{ property.name }}
+        </a>
+    </div>
+
+    <!-- Form Container -->
+    <div class="card form-card shadow-sm border-0">
+        <div class="card-body p-4 p-md-5">
+            <form method="post" enctype="multipart/form-data" novalidate>
+                {% csrf_token %}
+
+                {% if form.non_field_errors %}
+                    <div class="alert alert-danger mb-4">
+                        {% for error in form.non_field_errors %}
+                            <div>{{ error }}</div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+
+                <!-- Section 1: General Information -->
+                <div class="mb-4">
+                    <h6 class="form-section-title border-bottom pb-2 mb-3">General Information</h6>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="{{ form.name.id_for_label }}" class="form-label fw-semibold text-dark">
+                                Property Name <span class="text-danger">*</span>
+                            </label>
+                            {{ form.name }}
+                            {% if form.name.errors %}
+                                <div class="invalid-feedback d-block">{{ form.name.errors.0 }}</div>
+                            {% endif %}
+                        </div>
+
+                        <div class="col-md-6">
+                            <label for="{{ form.category.id_for_label }}" class="form-label fw-semibold text-dark">
+                                Category <span class="text-danger">*</span>
+                            </label>
+                            {{ form.category }}
+                            {% if form.category.errors %}
+                                <div class="invalid-feedback d-block">{{ form.category.errors.0 }}</div>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Section 2: Location & Address -->
+                <div class="mb-4">
+                    <h6 class="form-section-title border-bottom pb-2 mb-3">Location &amp; Address</h6>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="{{ form.address.id_for_label }}" class="form-label fw-semibold text-dark">
+                                Street Address <span class="text-danger">*</span>
+                            </label>
+                            {{ form.address }}
+                            {% if form.address.errors %}
+                                <div class="invalid-feedback d-block">{{ form.address.errors.0 }}</div>
+                            {% endif %}
+                        </div>
+
+                        <div class="col-md-6">
+                            <label for="{{ form.city.id_for_label }}" class="form-label fw-semibold text-dark">
+                                City / Location <span class="text-danger">*</span>
+                            </label>
+                            {{ form.city }}
+                            {% if form.city.errors %}
+                                <div class="invalid-feedback d-block">{{ form.city.errors.0 }}</div>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Section 3: Water Billing & Metering -->
+                {% if form.water_billing_mode or form.water_rate_per_unit %}
+                <div class="mb-4">
+                    <h6 class="form-section-title border-bottom pb-2 mb-3">Water Billing &amp; Metering</h6>
+                    <div class="row g-3">
+                        {% if form.water_billing_mode %}
+                        <div class="col-md-6">
+                            <label for="{{ form.water_billing_mode.id_for_label }}" class="form-label fw-semibold text-dark">
+                                Water Billing Mode
+                            </label>
+                            {{ form.water_billing_mode }}
+                            {% if form.water_billing_mode.help_text %}
+                                <div class="form-text">{{ form.water_billing_mode.help_text }}</div>
+                            {% endif %}
+                            {% if form.water_billing_mode.errors %}
+                                <div class="invalid-feedback d-block">{{ form.water_billing_mode.errors.0 }}</div>
+                            {% endif %}
+                        </div>
+                        {% endif %}
+
+                        {% if form.water_rate_per_unit %}
+                        <div class="col-md-6">
+                            <label for="{{ form.water_rate_per_unit.id_for_label }}" class="form-label fw-semibold text-dark">
+                                Water Rate per Unit (KES)
+                            </label>
+                            {{ form.water_rate_per_unit }}
+                            {% if form.water_rate_per_unit.help_text %}
+                                <div class="form-text">{{ form.water_rate_per_unit.help_text }}</div>
+                            {% endif %}
+                            {% if form.water_rate_per_unit.errors %}
+                                <div class="invalid-feedback d-block">{{ form.water_rate_per_unit.errors.0 }}</div>
+                            {% endif %}
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endif %}
+
+                <!-- Section 4: Checkbox Unit Allocations & Deposits -->
+                <div class="mb-4">
+                    <h6 class="form-section-title border-bottom pb-2 mb-3">Select Available Unit Types <span class="text-danger">*</span></h6>
+                    <p class="text-muted small mb-3">Check all unit types that apply to this property and specify their counts, monthly rates, and deposits.</p>
+
+                    <div class="row g-3" id="checkbox-units-container">
+                        {% for row in unit_rows %}
+                            <div class="col-12">
+                                <div class="unit-type-card {% if row.checked %}active{% endif %}" id="card-{{ row.code }}">
+                                    <div class="row align-items-center g-2">
+                                        <div class="col-md-3">
+                                            <div class="form-check">
+                                                <input class="form-check-input unit-checkbox" type="checkbox" name="unit_type[]" value="{{ row.code }}" id="check-{{ row.code }}" {% if row.checked %}checked{% endif %}>
+                                                <label class="form-check-label fw-semibold text-dark" for="check-{{ row.code }}">
+                                                    {{ row.label }}
+                                                </label>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-2">
+                                            <input type="number" name="unit_count[]" class="form-control form-control-sm unit-field" placeholder="Count (e.g. 10)" min="1" step="1" value="{{ row.count }}" {% if not row.checked %}disabled{% endif %} required>
+                                        </div>
+                                        <div class="col-md-2">
+                                            <input type="number" name="monthly_rent[]" class="form-control form-control-sm unit-field" placeholder="Rent (KES)" step="0.01" min="0" value="{{ row.rent }}" {% if not row.checked %}disabled{% endif %} required>
+                                        </div>
+                                        <div class="col-md-2">
+                                            <input type="number" name="water_electricity_deposit[]" class="form-control form-control-sm unit-field" placeholder="Water/Elec Dep." step="0.01" min="0" value="{{ row.water_electricity_deposit }}" {% if not row.checked %}disabled{% endif %} required>
+                                        </div>
+                                        <div class="col-md-3">
+                                            <input type="number" name="one_month_deposit[]" class="form-control form-control-sm unit-field" placeholder="1-Month Deposit" step="0.01" min="0" value="{{ row.one_month_deposit }}" {% if not row.checked %}disabled{% endif %} required>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <!-- Section 5: Additional Details -->
+                <div class="mb-4">
+                    <h6 class="form-section-title border-bottom pb-2 mb-3">Additional Details</h6>
+                    <div class="row g-3">
+                        <div class="col-12">
+                            <label for="{{ form.description.id_for_label }}" class="form-label fw-semibold text-dark">
+                                Description
+                            </label>
+                            {{ form.description }}
+                            {% if form.description.errors %}
+                                <div class="invalid-feedback d-block">{{ form.description.errors.0 }}</div>
+                            {% endif %}
+                        </div>
+
+                        <div class="col-12">
+                            <label for="{{ form.image.id_for_label }}" class="form-label fw-semibold text-dark">
+                                Property Cover Photo
+                            </label>
+                            {% if property.image %}
+                                <div class="mb-2">
+                                    <img src="{{ property.image.url }}" alt="{{ property.name }} cover photo" class="img-thumbnail" style="max-height: 120px;">
+                                </div>
+                            {% endif %}
+                            {{ form.image }}
+                            {% if form.image.errors %}
+                                <div class="invalid-feedback d-block">{{ form.image.errors.0 }}</div>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Actions -->
+                <div class="d-flex justify-content-end gap-2 pt-3 border-top">
+                    <a href="{% url 'admin_property_detail' property.pk %}" class="btn btn-light border px-4">Cancel</a>
+                    <button type="submit" class="btn btn-primary px-4 fw-semibold">Save Changes</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- JavaScript to handle Checkbox State -->
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const checkboxes = document.querySelectorAll('.unit-checkbox');
+
+    checkboxes.forEach(checkbox => {
+        checkbox.addEventListener('change', function () {
+            const card = this.closest('.unit-type-card');
+            const fields = card.querySelectorAll('.unit-field');
+
+            if (this.checked) {
+                card.classList.add('active');
+                fields.forEach(field => field.removeAttribute('disabled'));
+                if (fields.length > 0) fields[0].focus();
+            } else {
+                card.classList.remove('active');
+                fields.forEach(field => {
+                    field.setAttribute('disabled', 'disabled');
+                    field.value = '';
+                });
+            }
+        });
+    });
+});
+</script>
+{% endblock %}

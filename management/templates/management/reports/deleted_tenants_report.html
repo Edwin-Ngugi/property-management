@@ -1,0 +1,328 @@
+{% extends "management/base.html" %}
+
+{% block title %}Deleted Tenants Report | PropertyPro{% endblock %}
+
+{% block content %}
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+
+<style>
+    @media print {
+        .no-print {
+            display: none !important;
+        }
+        .collapse {
+            display: block !important;
+        }
+    }
+</style>
+
+<div class="container-fluid py-4">
+    <!-- Feedback Alerts -->
+    {% if messages %}
+    <div class="mb-3 no-print">
+        {% for message in messages %}
+            <div class="alert alert-{% if message.tags == 'error' %}danger{% elif message.tags == 'debug' %}secondary{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show py-2 px-3 small" role="alert">
+                {{ message }}
+                <button type="button" class="btn-close btn-sm" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <!-- Header -->
+    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2 no-print">
+        <div>
+            <h2 class="h3 fw-bold text-dark mb-1">Deleted / Vacated Tenants Report</h2>
+            <p class="text-muted mb-0">Audit archived tenants, move-out house condition, damage/repair expenses, and full incident history.</p>
+        </div>
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="{% url 'management-tenants' %}?occupancy=VACATED" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1">
+                <i class="bi bi-archive"></i> Vacated Tenants Directory
+            </a>
+            <button type="button" onclick="window.print()" class="btn btn-primary btn-sm d-inline-flex align-items-center gap-2">
+                <i class="bi bi-printer"></i> Print / Save PDF
+            </button>
+        </div>
+    </div>
+
+    <!-- Quick Condition Filter Pills -->
+    <div class="d-flex align-items-center gap-2 mb-3 flex-wrap no-print">
+        <span class="small text-muted fw-semibold">Condition Filter:</span>
+        <a href="?{% if selected_property_id %}property={{ selected_property_id }}&{% endif %}condition=ALL"
+           class="btn btn-sm {% if condition_filter == 'ALL' %}btn-dark{% else %}btn-outline-secondary{% endif %}">
+            All Vacated ({{ total_vacated_count }})
+        </a>
+        <a href="?{% if selected_property_id %}property={{ selected_property_id }}&{% endif %}condition=DAMAGE"
+           class="btn btn-sm {% if condition_filter == 'DAMAGE' %}btn-warning text-dark{% else %}btn-outline-warning text-dark{% endif %}">
+            Damage Recorded ({{ damage_flagged_count }})
+        </a>
+        <a href="?{% if selected_property_id %}property={{ selected_property_id }}&{% endif %}condition=OPEN_REPAIRS"
+           class="btn btn-sm {% if condition_filter == 'OPEN_REPAIRS' %}btn-danger{% else %}btn-outline-danger{% endif %}">
+            Open Repairs ({{ open_repairs_count }})
+        </a>
+        <a href="?{% if selected_property_id %}property={{ selected_property_id }}&{% endif %}condition=CLEAN"
+           class="btn btn-sm {% if condition_filter == 'CLEAN' %}btn-success{% else %}btn-outline-success{% endif %}">
+            Clean Exits ({{ clean_exit_count }})
+        </a>
+        <a href="?{% if selected_property_id %}property={{ selected_property_id }}&{% endif %}condition=UNSETTLED"
+           class="btn btn-sm {% if condition_filter == 'UNSETTLED' %}btn-secondary{% else %}btn-outline-secondary{% endif %}">
+            Unsettled Balance
+        </a>
+    </div>
+
+    <!-- Filter Form -->
+    <div class="card border-0 shadow-sm mb-4 no-print">
+        <div class="card-body">
+            <form method="get" class="row g-3 align-items-end">
+                <div class="col-md-3">
+                    <label for="propertyFilter" class="form-label small fw-semibold text-muted">Property</label>
+                    <select name="property" id="propertyFilter" class="form-select form-select-sm">
+                        <option value="">All Accessible Properties</option>
+                        {% for prop in properties %}
+                            <option value="{{ prop.pk }}" {% if selected_property_id == prop.pk|stringformat:"s" %}selected{% endif %}>
+                                {{ prop.name }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="col-md-2">
+                    <label for="conditionFilter" class="form-label small fw-semibold text-muted">Exit Condition</label>
+                    <select name="condition" id="conditionFilter" class="form-select form-select-sm">
+                        <option value="ALL" {% if condition_filter == "ALL" %}selected{% endif %}>All Conditions</option>
+                        <option value="DAMAGE" {% if condition_filter == "DAMAGE" %}selected{% endif %}>Damage Recorded</option>
+                        <option value="OPEN_REPAIRS" {% if condition_filter == "OPEN_REPAIRS" %}selected{% endif %}>Open Repairs</option>
+                        <option value="CLEAN" {% if condition_filter == "CLEAN" %}selected{% endif %}>Clean / No Damage</option>
+                        <option value="UNSETTLED" {% if condition_filter == "UNSETTLED" %}selected{% endif %}>Unsettled Balance</option>
+                    </select>
+                </div>
+
+                <div class="col-md-2">
+                    <label for="startDate" class="form-label small fw-semibold text-muted">Vacated From</label>
+                    <input type="date" name="start_date" id="startDate" value="{{ start_date }}" class="form-control form-control-sm">
+                </div>
+
+                <div class="col-md-2">
+                    <label for="endDate" class="form-label small fw-semibold text-muted">Vacated To</label>
+                    <input type="date" name="end_date" id="endDate" value="{{ end_date }}" class="form-control form-control-sm">
+                </div>
+
+                <div class="col-md-3 d-flex gap-2">
+                    <input type="text" name="search" value="{{ search_query }}" placeholder="Tenant, unit, ID..." class="form-control form-control-sm">
+                    <button type="submit" class="btn btn-primary btn-sm">Apply</button>
+                    <a href="{% url 'report-deleted-tenants' %}" class="btn btn-outline-secondary btn-sm">Reset</a>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Printable Report Body -->
+    <div class="card border-0 shadow-sm">
+        <div class="card-body p-4">
+            <!-- Report Header -->
+            <div class="d-flex justify-content-between align-items-start border-bottom pb-3 mb-4 flex-wrap gap-2">
+                <div>
+                    <h4 class="fw-bold text-dark mb-1">
+                        ARCHIVED / VACATED TENANTS — HOUSE CONDITION &amp; DAMAGE EXPENSES
+                        {% if selected_property %} — <span class="text-primary">{{ selected_property.name }}</span>{% endif %}
+                    </h4>
+                    <div class="text-muted small">
+                        Generated: <strong>{{ today|date:"d M Y" }}</strong> &bull; Historical tenant records are retained in PostgreSQL for exit condition and repair cost review.
+                    </div>
+                </div>
+                <div class="text-md-end small text-muted">
+                    <div>Archived Tenants Shown: <strong>{{ total_vacated_count }}</strong></div>
+                    <div>Clean Exit Rate: <strong>{{ clean_exit_rate }}%</strong></div>
+                </div>
+            </div>
+
+            <!-- Summary KPIs -->
+            <div class="row g-3 mb-4">
+                <div class="col-6 col-md-3">
+                    <div class="p-3 bg-light rounded border h-100">
+                        <div class="small text-muted text-uppercase fw-semibold">Vacated / Archived</div>
+                        <div class="fs-5 fw-bold text-dark mt-1">{{ total_vacated_count }}</div>
+                        <div class="small text-muted mt-1">Clean Exits: {{ clean_exit_count }} ({{ clean_exit_rate }}%)</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="p-3 bg-light rounded border h-100">
+                        <div class="small text-muted text-uppercase fw-semibold">Damage / Repair Flagged</div>
+                        <div class="fs-5 fw-bold text-warning-emphasis mt-1">{{ damage_flagged_count }}</div>
+                        <div class="small text-muted mt-1">{{ open_repairs_count }} open repair item(s)</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="p-3 bg-light rounded border h-100">
+                        <div class="small text-muted text-uppercase fw-semibold">Total Damage Expenses</div>
+                        <div class="fs-5 fw-bold text-danger mt-1">KSh {{ total_damage_expenses|floatformat:2 }}</div>
+                        <div class="small text-muted mt-1">Repair &amp; restoration costs logged</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="p-3 bg-light rounded border h-100">
+                        <div class="small text-muted text-uppercase fw-semibold">Unsettled Balances</div>
+                        <div class="fs-5 fw-bold text-primary mt-1">KSh {{ total_unsettled_balance|floatformat:2 }}</div>
+                        <div class="small text-muted mt-1">Outstanding rent/invoice arrears</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Vacated Tenants Condition & Damage Table -->
+            <div class="table-responsive">
+                <table class="table table-bordered table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Tenant</th>
+                            <th>Last Property &amp; Unit</th>
+                            <th>Vacated Date</th>
+                            <th>Exit Condition</th>
+                            <th>How House Was Left &amp; Condition Notes</th>
+                            <th class="text-end">Damage Expenses</th>
+                            <th class="text-end">Security Deposit</th>
+                            <th class="text-end">Unsettled Bal.</th>
+                            <th class="text-center">Damage History</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in tenant_rows %}
+                        <tr>
+                            <td>
+                                <div class="fw-bold text-dark">{{ row.tenant_name }}</div>
+                                <div class="small text-muted">{{ row.phone }}</div>
+                            </td>
+                            <td>
+                                <div class="fw-semibold text-dark">{{ row.property_name }}</div>
+                                <div class="small text-muted">Unit {{ row.unit_number }}</div>
+                            </td>
+                            <td>
+                                {% if row.vacated_date %}
+                                    {{ row.vacated_date|date:"d M Y" }}
+                                {% else %}
+                                    <span class="text-muted">—</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <span class="badge border {{ row.condition_class }}">
+                                    {{ row.condition_label }}
+                                </span>
+                                {% if row.open_issues_count > 0 %}
+                                    <div class="small text-danger fw-semibold mt-1">{{ row.open_issues_count }} open issue(s)</div>
+                                {% endif %}
+                            </td>
+                            <td style="min-width: 240px;">
+                                <div class="small text-dark">{{ row.condition_summary }}</div>
+                                {% if row.exit_notes|length > 1 %}
+                                    <div class="small text-muted mt-1">{{ row.exit_notes.1 }}</div>
+                                {% endif %}
+                            </td>
+                            <td class="text-end {% if row.damage_expense > 0 %}text-danger fw-bold{% else %}text-muted{% endif %}">
+                                KSh {{ row.damage_expense|floatformat:2 }}
+                            </td>
+                            <td class="text-end">
+                                KSh {{ row.security_deposit|floatformat:2 }}
+                                {% if row.damage_expense > 0 %}
+                                    <div class="small {% if row.net_deposit_after_damage < 0 %}text-danger fw-semibold{% else %}text-muted{% endif %}">
+                                        Net: KSh {{ row.net_deposit_after_damage|floatformat:2 }}
+                                    </div>
+                                {% endif %}
+                            </td>
+                            <td class="text-end {% if row.unsettled_balance > 0 %}text-danger fw-bold{% else %}text-muted{% endif %}">
+                                KSh {{ row.unsettled_balance|floatformat:2 }}
+                            </td>
+                            <td class="text-center">
+                                {% if row.damage_history_items %}
+                                    <button class="btn btn-sm btn-outline-primary"
+                                            type="button"
+                                            data-bs-toggle="collapse"
+                                            data-bs-target="#history-{{ row.tenant_id }}"
+                                            aria-expanded="false"
+                                            aria-controls="history-{{ row.tenant_id }}">
+                                        View ({{ row.damage_history_items|length }})
+                                    </button>
+                                {% else %}
+                                    <span class="text-muted small">None</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% if row.damage_history_items %}
+                        <tr class="collapse bg-light" id="history-{{ row.tenant_id }}">
+                            <td colspan="9" class="p-3">
+                                <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                                    <span class="small fw-bold text-dark">
+                                        Damage, Handover &amp; Repair History — {{ row.tenant_name }} ({{ row.property_name }} / Unit {{ row.unit_number }})
+                                    </span>
+                                    <span class="small fw-bold text-danger">
+                                        Total Logged Damage Expense: KSh {{ row.damage_expense|floatformat:2 }}
+                                    </span>
+                                </div>
+                                <div class="table-responsive">
+                                    <table class="table table-sm table-bordered bg-white mb-0">
+                                        <thead class="table-light">
+                                            <tr>
+                                                <th>Date</th>
+                                                <th>Source</th>
+                                                <th>Category</th>
+                                                <th>Details / Damage Description</th>
+                                                <th>Status</th>
+                                                <th class="text-end">Expense (KSh)</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for item in row.damage_history_items %}
+                                            <tr>
+                                                <td>{% if item.date %}{{ item.date|date:"d M Y" }}{% else %}—{% endif %}</td>
+                                                <td>{{ item.source }}</td>
+                                                <td>{{ item.category }}</td>
+                                                <td>
+                                                    {{ item.description }}
+                                                    {% if item.is_damage %}
+                                                        <span class="badge bg-warning-subtle text-dark border border-warning-subtle ms-1">Damage</span>
+                                                    {% endif %}
+                                                </td>
+                                                <td>
+                                                    <span class="badge {% if item.is_open %}bg-danger-subtle text-danger{% else %}bg-secondary-subtle text-dark{% endif %}">
+                                                        {{ item.status }}
+                                                    </span>
+                                                </td>
+                                                <td class="text-end {% if item.cost %}text-danger fw-semibold{% endif %}">
+                                                    {% if item.cost is not None %}
+                                                        KSh {{ item.cost|floatformat:2 }}
+                                                    {% else %}
+                                                        —
+                                                    {% endif %}
+                                                </td>
+                                            </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </td>
+                        </tr>
+                        {% endif %}
+                        {% empty %}
+                        <tr>
+                            <td colspan="9" class="text-center py-5 text-muted">
+                                No vacated/archived tenant records match the selected filters.
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    {% if tenant_rows %}
+                    <tfoot class="table-light fw-bold">
+                        <tr>
+                            <td colspan="5">Total Across {{ total_vacated_count }} Archived Tenant(s)</td>
+                            <td class="text-end text-danger">KSh {{ total_damage_expenses|floatformat:2 }}</td>
+                            <td class="text-end">—</td>
+                            <td class="text-end text-primary">KSh {{ total_unsettled_balance|floatformat:2 }}</td>
+                            <td>—</td>
+                        </tr>
+                    </tfoot>
+                    {% endif %}
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

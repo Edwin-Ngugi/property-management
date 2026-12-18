@@ -1,0 +1,570 @@
+{% extends 'management/base.html' %}
+{% load static %}
+
+{% block title %}Tenants | PropertyPro{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'management/css/tenants.css' %}">
+<style>
+    .action-buttons-group {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+
+    .btn-register-tenant {
+        background-color: #0d6efd;
+        color: #ffffff !important;
+        padding: 9px 16px;
+        border-radius: 6px;
+        text-decoration: none;
+        font-weight: 600;
+        font-size: 0.85rem;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+        transition: background-color 0.2s ease-in-out;
+    }
+
+    .btn-register-tenant:hover {
+        background-color: #0b5ed7;
+    }
+
+    .btn-vacated-toggle {
+        background-color: #eef2f6;
+        color: #1f2937 !important;
+        border: 1px solid #d1d5db;
+        padding: 9px 14px;
+        border-radius: 6px;
+        text-decoration: none;
+        font-weight: 600;
+        font-size: 0.85rem;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: background-color 0.2s ease-in-out;
+    }
+
+    .btn-vacated-toggle:hover,
+    .btn-vacated-toggle.active {
+        background-color: #1f2937;
+        color: #ffffff !important;
+        border-color: #1f2937;
+    }
+
+    .btn-evacuation {
+        background-color: #dc3545;
+        color: #ffffff !important;
+        padding: 9px 16px;
+        border-radius: 6px;
+        text-decoration: none;
+        font-weight: 600;
+        font-size: 0.85rem;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+        transition: background-color 0.2s ease-in-out;
+    }
+
+    .btn-evacuation:hover {
+        background-color: #bb2d3b;
+    }
+
+    .btn-action-vacate {
+        background-color: #fff3cd;
+        color: #664d03;
+        border: 1px solid #ffecb5;
+        padding: 4px 8px;
+        border-radius: 4px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        text-decoration: none;
+    }
+
+    .btn-action-vacate:hover {
+        background-color: #ffe69c;
+    }
+
+    .btn-details {
+        background-color: #f3f4f6;
+        color: #111827;
+        border: 1px solid #d1d5db;
+        padding: 4px 9px;
+        border-radius: 4px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .btn-details:hover {
+        background-color: #e5e7eb;
+    }
+
+    .filter-bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+    }
+
+    .tenant-filter-form {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-grow: 1;
+        flex-wrap: wrap;
+    }
+
+    .status-vacated {
+        background-color: #e5e7eb;
+        color: #374151;
+    }
+
+    .vacated-section {
+        margin-top: 28px;
+        background: #ffffff;
+        border-radius: 8px;
+        padding: 20px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+    }
+
+    .vacated-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 14px;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .vacated-header h3 {
+        margin: 0;
+        font-size: 1.1rem;
+        color: #111827;
+    }
+
+    .vacated-header p {
+        margin: 2px 0 0;
+        font-size: 0.85rem;
+        color: #6b7280;
+    }
+
+    .detail-modal-backdrop {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: rgba(17, 24, 39, 0.55);
+        z-index: 1050;
+        justify-content: center;
+        align-items: center;
+        padding: 16px;
+    }
+
+    .detail-modal-backdrop.open {
+        display: flex;
+    }
+
+    .detail-modal-card {
+        background: #ffffff;
+        border-radius: 8px;
+        max-width: 600px;
+        width: 100%;
+        padding: 24px;
+        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.18);
+    }
+
+    .detail-modal-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border-bottom: 1px solid #e5e7eb;
+        padding-bottom: 12px;
+        margin-bottom: 16px;
+    }
+
+    .detail-modal-top h4 {
+        margin: 0;
+        font-size: 1.05rem;
+    }
+
+    .detail-close-btn {
+        background: none;
+        border: none;
+        font-size: 1.3rem;
+        cursor: pointer;
+        color: #6b7280;
+    }
+
+    .detail-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        font-size: 0.88rem;
+    }
+
+    .detail-item strong {
+        display: block;
+        font-size: 0.75rem;
+        color: #6b7280;
+        text-transform: uppercase;
+        margin-bottom: 2px;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="tenants-container">
+
+    <!-- Page Header Metrics -->
+    <div class="page-header">
+        <div>
+            <h2>Tenants Directory</h2>
+            <p>Manage active and vacated occupant records, lease statuses, and rent balances.</p>
+        </div>
+        <div class="summary-pills">
+            <span class="pill"><strong>{{ total_tenants }}</strong> Total Tenants</span>
+            <span class="pill"><strong>{{ vacated_tenants|length }}</strong> Vacated Records</span>
+            <span class="pill alert-pill"><strong>{{ total_with_balance }}</strong> With Pending Balances</span>
+            <span class="pill highlight"><strong>KSh {{ total_balance_amount|floatformat:"0" }}</strong> Total Unpaid</span>
+        </div>
+    </div>
+
+    <!-- Filters & Actions -->
+    <div class="filter-bar">
+        <form method="GET" class="tenant-filter-form">
+            <input
+                type="text"
+                name="search"
+                placeholder="Search name, phone, ID, KRA PIN, or unit..."
+                value="{{ search_query }}"
+            >
+
+            <select name="property" onchange="this.form.submit()">
+                <option value="">All Properties</option>
+                {% for prop in properties %}
+                    <option value="{{ prop.id }}" {% if selected_property == prop.id|stringformat:"s" %}selected{% endif %}>
+                        {{ prop.name }}
+                    </option>
+                {% endfor %}
+            </select>
+
+            <select name="occupancy" onchange="this.form.submit()">
+                <option value="all" {% if selected_occupancy == 'all' or not selected_occupancy %}selected{% endif %}>All Occupants</option>
+                <option value="ACTIVE" {% if selected_occupancy == 'ACTIVE' %}selected{% endif %}>Active Only</option>
+                <option value="VACATED" {% if selected_occupancy == 'VACATED' %}selected{% endif %}>Vacated Only</option>
+            </select>
+
+            <select name="balance_status" onchange="this.form.submit()">
+                <option value="">All Financial Statuses</option>
+                <option value="has_balance" {% if selected_balance == 'has_balance' %}selected{% endif %}>⚠️ Outstanding Balance Only</option>
+                <option value="clear" {% if selected_balance == 'clear' %}selected{% endif %}>✅ Clear / Paid Up</option>
+            </select>
+
+            <button type="submit" class="btn-search">Filter</button>
+        </form>
+
+        <div class="action-buttons-group">
+            <a href="{% url 'management-tenant-register' %}" class="btn-register-tenant">
+                + Register Tenant
+            </a>
+
+            <button type="button" id="toggleVacatedBtn" class="btn-vacated-toggle" onclick="toggleVacatedSection()">
+                📋 Vacated Tenants ({{ vacated_tenants|length }})
+            </button>
+
+            <a href="{% url 'management_vacation_requests' %}" class="btn-evacuation">
+                ⚠️ Evacuation Requests
+            </a>
+        </div>
+    </div>
+
+    <!-- Active / Filtered Tenants Table -->
+    <div class="table-wrapper">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Tenant Name</th>
+                    <th>Property & Unit</th>
+                    <th>Contact & KYC</th>
+                    <th>Balance Status</th>
+                    <th>Lease / Status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for tenant in tenants %}
+                    <tr class="{% if tenant.calculated_balance > 0 %}row-has-balance{% endif %}">
+                        <td>
+                            <div class="tenant-identity">
+                                <strong>{{ tenant.user.get_full_name|default:tenant.user.username }}</strong>
+                                <small class="text-muted">
+                                    {{ tenant.get_employment_status_display|default:"N/A" }}
+                                    {% if tenant.employer_name %} · {{ tenant.employer_name }}{% endif %}
+                                </small>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="property-meta">
+                                {% with active_lease=tenant.leases.first %}
+                                    {% if active_lease and active_lease.status == 'ACTIVE' %}
+                                        <span>🏢 {{ active_lease.unit.property.name }}</span>
+                                        <small>Unit {{ active_lease.unit.unit_number }}</small>
+                                    {% elif tenant.unit %}
+                                        <span>🏢 {{ tenant.unit.property.name }}</span>
+                                        <small>Unit {{ tenant.unit.unit_number }}</small>
+                                    {% else %}
+                                        <span class="text-muted">No active unit</span>
+                                    {% endif %}
+                                {% endwith %}
+                            </div>
+                        </td>
+                        <td>
+                            <div class="contact-meta">
+                                <span>📞 {{ tenant.phone|default:"N/A" }}</span>
+                                <small>{{ tenant.user.email|default:"No email" }}</small>
+                                {% if tenant.kra_pin %}
+                                    <small>KRA: {{ tenant.kra_pin }}</small>
+                                {% endif %}
+                            </div>
+                        </td>
+                        <td>
+                            {% if tenant.calculated_balance > 0 %}
+                                <div class="balance-badge balance-overdue">
+                                    <span>⚠️ KSh {{ tenant.calculated_balance|floatformat:"0" }}</span>
+                                    <small>Due</small>
+                                </div>
+                            {% else %}
+                                <div class="balance-badge balance-clear">
+                                    <span>KSh 0</span>
+                                    <small>Cleared</small>
+                                </div>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if tenant.occupancy_status == 'VACATED' %}
+                                <span class="status-badge status-vacated">Vacated</span>
+                                {% if tenant.vacated_at %}
+                                    <small class="d-block text-muted">{{ tenant.vacated_at|date:"M d, Y" }}</small>
+                                {% endif %}
+                            {% else %}
+                                {% with active_lease=tenant.leases.first %}
+                                    {% if active_lease %}
+                                        <span class="status-badge status-{{ active_lease.status|lower }}">
+                                            {{ active_lease.get_status_display }}
+                                        </span>
+                                    {% else %}
+                                        <span class="status-badge status-terminated">
+                                            No Lease
+                                        </span>
+                                    {% endif %}
+                                {% endwith %}
+                            {% endif %}
+                        </td>
+                        <td>
+                            <div class="table-actions">
+                                <button
+                                    type="button"
+                                    class="btn-details"
+                                    onclick="openTenantDetailsModal(this)"
+                                    data-name="{{ tenant.user.get_full_name|default:tenant.user.username|escapejs }}"
+                                    data-email="{{ tenant.user.email|default:'N/A'|escapejs }}"
+                                    data-phone="{{ tenant.phone|default:'N/A'|escapejs }}"
+                                    data-kin-phone="{{ tenant.next_of_kin_phone|default:tenant.emergency_contact_phone|default:'N/A'|escapejs }}"
+                                    data-national-id="{{ tenant.national_id|default:'N/A'|escapejs }}"
+                                    data-kra-pin="{{ tenant.kra_pin|default:'N/A'|escapejs }}"
+                                    data-employment="{{ tenant.get_employment_status_display|default:'N/A'|escapejs }}"
+                                    data-employer="{{ tenant.employer_name|default:'N/A'|escapejs }}"
+                                    data-status="{{ tenant.get_occupancy_status_display|default:'Active'|escapejs }}"
+                                    data-vacated-at="{{ tenant.vacated_at|date:'M d, Y H:i'|default:'—'|escapejs }}"
+                                    data-balance="KSh {{ tenant.calculated_balance|default:0|floatformat:'0' }}"
+                                    data-id-url="{% if tenant.id_document %}{{ tenant.id_document.url }}{% endif %}"
+                                >
+                                    Details
+                                </button>
+
+                                {% if tenant.calculated_balance > 0 %}
+                                    <a href="{% url 'management-send-reminder' tenant.id %}" class="btn-action-warning" title="Send Rent Reminder">Remind</a>
+                                {% endif %}
+
+                                {% with active_lease=tenant.leases.first %}
+                                    {% if active_lease and active_lease.status == 'NOTICE_GIVEN' %}
+                                        <a href="{% url 'management_vacation_requests' %}" class="btn-action-vacate" title="Vacate Notice Pending">Vacate Notice</a>
+                                    {% endif %}
+                                {% endwith %}
+                            </div>
+                        </td>
+                    </tr>
+                {% empty %}
+                    <tr>
+                        <td colspan="6" class="no-results">No tenant records found matching the given filters.</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Vacated Tenants Archive & Retrieval Section -->
+    <div id="vacatedTenantsSection" class="vacated-section" {% if selected_occupancy != 'VACATED' %}style="display: none;"{% endif %}>
+        <div class="vacated-header">
+            <div>
+                <h3>Vacated Tenants Archive</h3>
+                <p>Former occupants remain stored in the database with full contact, KYC, lease, and payment history.</p>
+            </div>
+        </div>
+
+        <div class="table-wrapper">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Former Tenant</th>
+                        <th>Last Unit & Lease</th>
+                        <th>Contact & Next of Kin</th>
+                        <th>KYC & Employment</th>
+                        <th>Vacated Date</th>
+                        <th>Details</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for v_tenant in vacated_tenants %}
+                        <tr>
+                            <td>
+                                <strong>{{ v_tenant.user.get_full_name|default:v_tenant.user.username }}</strong>
+                                <small class="d-block text-muted">{{ v_tenant.user.email|default:"No email" }}</small>
+                            </td>
+                            <td>
+                                {% with last_lease=v_tenant.leases.first %}
+                                    {% if last_lease and last_lease.unit %}
+                                        <span>🏢 {{ last_lease.unit.property.name }} — Unit {{ last_lease.unit.unit_number }}</span>
+                                        <small class="d-block text-muted">Lease: {{ last_lease.get_status_display }}</small>
+                                    {% else %}
+                                        <span class="text-muted">Historical lease on file</span>
+                                    {% endif %}
+                                {% endwith %}
+                            </td>
+                            <td>
+                                <span>📞 {{ v_tenant.phone|default:"N/A" }}</span>
+                                <small class="d-block text-muted">Next of Kin: {{ v_tenant.next_of_kin_phone|default:v_tenant.emergency_contact_phone|default:"N/A" }}</small>
+                            </td>
+                            <td>
+                                <span>ID: {{ v_tenant.national_id|default:"N/A" }}</span>
+                                <small class="d-block text-muted">KRA: {{ v_tenant.kra_pin|default:"N/A" }} · {{ v_tenant.get_employment_status_display|default:"N/A" }}</small>
+                            </td>
+                            <td>
+                                {% if v_tenant.vacated_at %}
+                                    {{ v_tenant.vacated_at|date:"M d, Y" }}
+                                {% else %}
+                                    <span class="text-muted">—</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <button
+                                    type="button"
+                                    class="btn-details"
+                                    onclick="openTenantDetailsModal(this)"
+                                    data-name="{{ v_tenant.user.get_full_name|default:v_tenant.user.username|escapejs }}"
+                                    data-email="{{ v_tenant.user.email|default:'N/A'|escapejs }}"
+                                    data-phone="{{ v_tenant.phone|default:'N/A'|escapejs }}"
+                                    data-kin-phone="{{ v_tenant.next_of_kin_phone|default:v_tenant.emergency_contact_phone|default:'N/A'|escapejs }}"
+                                    data-national-id="{{ v_tenant.national_id|default:'N/A'|escapejs }}"
+                                    data-kra-pin="{{ v_tenant.kra_pin|default:'N/A'|escapejs }}"
+                                    data-employment="{{ v_tenant.get_employment_status_display|default:'N/A'|escapejs }}"
+                                    data-employer="{{ v_tenant.employer_name|default:'N/A'|escapejs }}"
+                                    data-status="Vacated"
+                                    data-vacated-at="{{ v_tenant.vacated_at|date:'M d, Y H:i'|default:'—'|escapejs }}"
+                                    data-balance="KSh {{ v_tenant.calculated_balance|default:0|floatformat:'0' }}"
+                                    data-id-url="{% if v_tenant.id_document %}{{ v_tenant.id_document.url }}{% endif %}"
+                                >
+                                    View Record
+                                </button>
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="6" class="no-results">No vacated tenant records found.</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+</div>
+
+<!-- Tenant Details Modal -->
+<div id="tenantDetailsModal" class="detail-modal-backdrop" onclick="closeTenantDetailsModal(event)">
+    <div class="detail-modal-card" onclick="event.stopPropagation()">
+        <div class="detail-modal-top">
+            <h4 id="modalTenantName">Tenant Record</h4>
+            <button type="button" class="detail-close-btn" onclick="closeTenantDetailsModal()">&times;</button>
+        </div>
+        <div class="detail-grid">
+            <div class="detail-item"><strong>Phone Number</strong><span id="modalPhone"></span></div>
+            <div class="detail-item"><strong>Email</strong><span id="modalEmail"></span></div>
+            <div class="detail-item"><strong>Next of Kin Phone</strong><span id="modalKinPhone"></span></div>
+            <div class="detail-item"><strong>National ID / Passport</strong><span id="modalNationalId"></span></div>
+            <div class="detail-item"><strong>KRA PIN</strong><span id="modalKraPin"></span></div>
+            <div class="detail-item"><strong>Employment Status</strong><span id="modalEmployment"></span></div>
+            <div class="detail-item"><strong>Employer / Organization</strong><span id="modalEmployer"></span></div>
+            <div class="detail-item"><strong>Occupancy Status</strong><span id="modalStatus"></span></div>
+            <div class="detail-item"><strong>Vacated At</strong><span id="modalVacatedAt"></span></div>
+            <div class="detail-item"><strong>Balance</strong><span id="modalBalance"></span></div>
+            <div class="detail-item" id="modalIdDocWrapper" style="display: none;">
+                <strong>ID Document</strong>
+                <a id="modalIdDocLink" href="#" target="_blank" rel="noopener">Open Uploaded Copy</a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'management/js/tenants.js' %}" defer></script>
+<script>
+function toggleVacatedSection() {
+    const section = document.getElementById("vacatedTenantsSection");
+    const btn = document.getElementById("toggleVacatedBtn");
+    if (!section) return;
+    const isHidden = section.style.display === "none";
+    section.style.display = isHidden ? "block" : "none";
+    if (btn) {
+        btn.classList.toggle("active", isHidden);
+    }
+}
+
+function openTenantDetailsModal(el) {
+    document.getElementById("modalTenantName").textContent = el.dataset.name || "Tenant Record";
+    document.getElementById("modalPhone").textContent = el.dataset.phone || "N/A";
+    document.getElementById("modalEmail").textContent = el.dataset.email || "N/A";
+    document.getElementById("modalKinPhone").textContent = el.dataset.kinPhone || "N/A";
+    document.getElementById("modalNationalId").textContent = el.dataset.nationalId || "N/A";
+    document.getElementById("modalKraPin").textContent = el.dataset.kraPin || "N/A";
+    document.getElementById("modalEmployment").textContent = el.dataset.employment || "N/A";
+    document.getElementById("modalEmployer").textContent = el.dataset.employer || "N/A";
+    document.getElementById("modalStatus").textContent = el.dataset.status || "Active";
+    document.getElementById("modalVacatedAt").textContent = el.dataset.vacatedAt || "—";
+    document.getElementById("modalBalance").textContent = el.dataset.balance || "KSh 0";
+
+    const idDocWrapper = document.getElementById("modalIdDocWrapper");
+    const idDocLink = document.getElementById("modalIdDocLink");
+    if (el.dataset.idUrl) {
+        idDocLink.href = el.dataset.idUrl;
+        idDocWrapper.style.display = "block";
+    } else {
+        idDocWrapper.style.display = "none";
+    }
+
+    document.getElementById("tenantDetailsModal").classList.add("open");
+}
+
+function closeTenantDetailsModal(event) {
+    if (event && event.target !== event.currentTarget) return;
+    document.getElementById("tenantDetailsModal").classList.remove("open");
+}
+</script>
+{% endblock %}

@@ -1,0 +1,417 @@
+{% load static humanize %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Financial &amp; Cash Reports | PropertyPro Accounting</title>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f4f6fb;
+            color: #1f2937;
+            overflow-x: hidden;
+        }
+        body.drawer-open { overflow: hidden; }
+
+        .layout { display: flex; min-height: 100dvh; width: 100%; }
+
+        /* Sidebar */
+        .sidebar {
+            width: 240px;
+            flex-shrink: 0;
+            background: #0b132a;
+            color: #fff;
+            position: fixed;
+            top: 0; bottom: 0; left: 0;
+            display: flex;
+            flex-direction: column;
+            z-index: 1050;
+            transition: transform 0.25s ease;
+        }
+        .sidebar-backdrop {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(11, 19, 42, 0.55);
+            z-index: 1040;
+        }
+        .sidebar-backdrop.active { display: block; }
+
+        .brand {
+            min-height: 68px;
+            padding: 14px 16px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            border-bottom: 1px solid rgba(255,255,255,0.08);
+        }
+        .brand-badge {
+            width: 34px; height: 34px; border-radius: 7px;
+            background: #2563eb; color: #fff;
+            display: flex; align-items: center; justify-content: center;
+            font-weight: 700; font-size: 13px; flex-shrink: 0;
+        }
+        .brand h2 { font-size: 15px; line-height: 1.2; }
+        .brand span { font-size: 11px; color: #9ca3af; }
+        .sidebar-close {
+            display: none; margin-left: auto;
+            background: transparent; border: 1px solid rgba(255,255,255,0.2);
+            color: #fff; width: 32px; height: 32px; border-radius: 6px; font-size: 18px; cursor: pointer;
+        }
+
+        .nav-list { flex: 1; padding: 14px 10px; display: flex; flex-direction: column; gap: 4px; }
+        .nav-link {
+            display: flex; align-items: center; gap: 10px;
+            min-height: 42px; padding: 9px 12px; border-radius: 8px;
+            color: #9ca3af; text-decoration: none; font-size: 13px; font-weight: 500;
+        }
+        .nav-link:hover { background: rgba(255,255,255,0.06); color: #fff; }
+        .nav-link.active { background: #2563eb; color: #fff; font-weight: 600; }
+
+        .sidebar-footer { padding: 12px 10px; border-top: 1px solid rgba(255,255,255,0.08); }
+        .nav-link.logout { color: #f87171; }
+
+        /* Main */
+        .main { flex: 1; min-width: 0; margin-left: 240px; padding: 24px clamp(16px, 2.5vw, 32px) 48px; }
+
+        .page-top {
+            display: flex; justify-content: space-between; align-items: flex-start;
+            flex-wrap: wrap; gap: 14px; margin-bottom: 20px;
+        }
+        .page-top-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+        .menu-btn {
+            display: none; width: 40px; height: 40px; border-radius: 8px;
+            border: 1px solid #d1d5db; background: #fff; font-size: 18px; cursor: pointer; flex-shrink: 0;
+        }
+        .page-top h1 { font-size: clamp(20px, 2.2vw, 24px); color: #111827; }
+        .page-top p { font-size: 13px; color: #6b7280; margin-top: 2px; }
+
+        .header-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+        .btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+            min-height: 40px; padding: 9px 15px; border-radius: 8px;
+            font-size: 13px; font-weight: 600; text-decoration: none; cursor: pointer; border: 1px solid transparent;
+        }
+        .btn-primary { background: #2563eb; color: #fff; }
+        .btn-primary:hover { background: #1d4ed8; }
+        .btn-outline { background: #fff; color: #1f2937; border-color: #d1d5db; }
+        .btn-outline:hover { background: #f9fafb; }
+
+        /* Filters */
+        .filter-card {
+            background: #fff; border: 1px solid #e5e7eb; border-radius: 12px;
+            padding: 18px; margin-bottom: 20px;
+        }
+        .filter-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+            gap: 12px;
+            align-items: end;
+        }
+        .field label { display: block; font-size: 12px; font-weight: 600; color: #374151; margin-bottom: 6px; }
+        .field select, .field input {
+            width: 100%; min-height: 40px; padding: 8px 10px;
+            border: 1px solid #d1d5db; border-radius: 8px; font-size: 13px; background: #fff; color: #111827;
+        }
+
+        /* KPIs */
+        .kpi-grid {
+            display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 16px; margin-bottom: 20px;
+        }
+        .kpi-card {
+            background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 16px 18px; min-width: 0;
+        }
+        .kpi-card.green { border-left: 4px solid #059669; }
+        .kpi-card.blue { border-left: 4px solid #2563eb; }
+        .kpi-card.red { border-left: 4px solid #dc2626; }
+        .kpi-card.amber { border-left: 4px solid #d97706; }
+
+        .kpi-card span { display: block; font-size: 12px; color: #6b7280; margin-bottom: 6px; }
+        .kpi-card strong { display: block; font-size: clamp(16px, 1.5vw, 20px); color: #111827; overflow-wrap: anywhere; }
+        .kpi-card small { display: block; margin-top: 4px; font-size: 11px; color: #6b7280; }
+
+        /* Table Cards */
+        .table-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden; margin-bottom: 20px; }
+        .table-card-header {
+            padding: 16px 20px; border-bottom: 1px solid #f3f4f6;
+            display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+        }
+        .table-card-header h2 { font-size: 16px; }
+        .table-card-header span { font-size: 12px; color: #6b7280; }
+
+        .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        table { width: 100%; border-collapse: collapse; min-width: 760px; }
+        th, td { padding: 12px 16px; text-align: left; border-bottom: 1px solid #f3f4f6; font-size: 13px; }
+        th { background: #f9fafb; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #6b7280; }
+        tfoot td { background: #f9fafb; font-weight: 700; border-top: 2px solid #e5e7eb; }
+        .num { text-align: right; font-variant-numeric: tabular-nums; }
+        th.num { text-align: right; }
+
+        .money-in { color: #059669; font-weight: 600; }
+        .money-due { color: #dc2626; font-weight: 600; }
+
+        .badge {
+            display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+        }
+        .badge.received, .badge.paid { background: #ecfdf5; color: #059669; }
+        .badge.partial { background: #fef3c7; color: #d97706; }
+        .badge.unpaid, .badge.overdue { background: #fef2f2; color: #dc2626; }
+
+        @media (max-width: 1100px) {
+            .filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+
+        @media (max-width: 768px) {
+            .menu-btn, .sidebar-close { display: inline-flex; align-items: center; justify-content: center; }
+            .sidebar { transform: translateX(-100%); }
+            .sidebar.open { transform: translateX(0); }
+            .main { margin-left: 0; width: 100%; }
+            .filter-grid, .kpi-grid { grid-template-columns: 1fr; }
+            .header-actions { width: 100%; }
+            .header-actions .btn { flex: 1; }
+        }
+
+        @media print {
+            .sidebar, .sidebar-backdrop, .menu-btn, .filter-card, .header-actions { display: none !important; }
+            .main { margin-left: 0; padding: 0; }
+            body { background: #fff; }
+        }
+    </style>
+</head>
+<body>
+<div class="layout">
+    <div class="sidebar-backdrop" id="sidebar-backdrop" aria-hidden="true"></div>
+
+    <aside class="sidebar" id="sidebar" aria-label="Accounting navigation">
+        <div class="brand">
+            <div class="brand-badge">PM</div>
+            <div>
+                <h2>PropertyPro</h2>
+                <span>Accounting Module</span>
+            </div>
+            <button type="button" class="sidebar-close" id="sidebar-close" aria-label="Close navigation">&times;</button>
+        </div>
+
+        <nav class="nav-list">
+            <a href="{% url 'accounting-dashboard' %}" class="nav-link">Dashboard</a>
+            <a href="{% url 'accounting-invoices' %}" class="nav-link">Invoices</a>
+            <a href="{% url 'accounting-payments' %}" class="nav-link">Payments</a>
+            <a href="#" class="nav-link">Properties</a>
+            <a href="#" class="nav-link">Tenants</a>
+            <a href="{% url 'accounting-reports' %}" class="nav-link active">Reports</a>
+        </nav>
+
+        <div class="sidebar-footer">
+            <a href="{% url 'accountant-logout' %}" class="nav-link logout">Logout</a>
+        </div>
+    </aside>
+
+    <main class="main">
+        <header class="page-top">
+            <div class="page-top-left">
+                <button type="button" class="menu-btn" id="menu-btn" aria-label="Open menu">&#9776;</button>
+                <div>
+                    <h1>Financial &amp; Cash Reports</h1>
+                    <p>Money collected, property revenue breakdown, and uncollected balances</p>
+                </div>
+            </div>
+
+            <div class="header-actions">
+                <a href="{% url 'accounting-report-export-csv' %}?report_type={{ filters.report_type }}&start_date={{ filters.start_str }}&end_date={{ filters.end_str }}&property={{ filters.property_id }}" class="btn btn-outline">
+                    Export CSV
+                </a>
+                <button type="button" class="btn btn-primary" onclick="window.print()">
+                    Print / Save PDF
+                </button>
+            </div>
+        </header>
+
+        <section class="filter-card">
+            <form method="get" class="filter-grid">
+                <div class="field">
+                    <label for="report_type">Money View</label>
+                    <select id="report_type" name="report_type" onchange="this.form.submit()">
+                        <option value="collections" {% if filters.report_type == "collections" %}selected{% endif %}>Cash &amp; M-Pesa Collections</option>
+                        <option value="arrears" {% if filters.report_type == "arrears" %}selected{% endif %}>Uncollected Money (Arrears)</option>
+                        <option value="summary" {% if filters.report_type == "summary" %}selected{% endif %}>Full Financial Ledger</option>
+                    </select>
+                </div>
+
+                <div class="field">
+                    <label for="property">Property</label>
+                    <select id="property" name="property" onchange="this.form.submit()">
+                        <option value="">All Properties</option>
+                        {% for prop in properties %}
+                            <option value="{{ prop.id }}" {% if filters.property_id == prop.id|stringformat:"s" %}selected{% endif %}>{{ prop.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="field">
+                    <label for="start_date">From Date</label>
+                    <input type="date" id="start_date" name="start_date" value="{{ filters.start_str }}">
+                </div>
+
+                <div class="field">
+                    <label for="end_date">To Date</label>
+                    <input type="date" id="end_date" name="end_date" value="{{ filters.end_str }}">
+                </div>
+
+                <button type="submit" class="btn btn-primary">Run Report</button>
+            </form>
+        </section>
+
+        <!-- MONEY KPI SUMMARY -->
+        <section class="kpi-grid">
+            <div class="kpi-card green">
+                <span>Money Collected (Cash In)</span>
+                <strong>KSh {{ total_collected|floatformat:2|intcomma }}</strong>
+                <small>Actual payments received</small>
+            </div>
+            <div class="kpi-card blue">
+                <span>Total Expected (Billed)</span>
+                <strong>KSh {{ total_billed|floatformat:2|intcomma }}</strong>
+                <small>Gross rent invoiced</small>
+            </div>
+            <div class="kpi-card red">
+                <span>Uncollected Balance</span>
+                <strong>KSh {{ total_balance|floatformat:2|intcomma }}</strong>
+                <small>Remaining receivables</small>
+            </div>
+            <div class="kpi-card amber">
+                <span>Collection Rate</span>
+                <strong>{{ collection_rate }}%</strong>
+                <small>Collected vs. billed</small>
+            </div>
+        </section>
+
+        <!-- REVENUE BY PROPERTY -->
+        <section class="table-card">
+            <div class="table-card-header">
+                <h2>Revenue by Property</h2>
+                <span>Cash performance per building</span>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Property</th>
+                            <th class="num">Expected (Billed)</th>
+                            <th class="num">Money Collected</th>
+                            <th class="num">Uncollected</th>
+                            <th class="num">Collection Rate</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for prop in property_summary %}
+                        <tr>
+                            <td><strong>{{ prop.property_name }}</strong></td>
+                            <td class="num">KSh {{ prop.billed|floatformat:2|intcomma }}</td>
+                            <td class="num money-in">KSh {{ prop.collected|floatformat:2|intcomma }}</td>
+                            <td class="num money-due">KSh {{ prop.balance|floatformat:2|intcomma }}</td>
+                            <td class="num"><strong>{{ prop.rate }}%</strong></td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="5" style="text-align:center; padding: 20px; color: #6b7280;">No property financial data available.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- DETAILED MONEY STATEMENT -->
+        <section class="table-card">
+            <div class="table-card-header">
+                <h2>
+                    {% if filters.report_type == "collections" %}
+                        Cash &amp; M-Pesa Collections Statement
+                    {% elif filters.report_type == "arrears" %}
+                        Uncollected Balances Statement
+                    {% else %}
+                        Full Financial Ledger
+                    {% endif %}
+                </h2>
+                <span>Showing {{ record_count }} record(s)</span>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Reference</th>
+                            <th>Property / Unit</th>
+                            <th>Tenant</th>
+                            <th>Date</th>
+                            <th>Channel</th>
+                            <th class="num">Billed</th>
+                            <th class="num">Money Received</th>
+                            <th class="num">Balance</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in rows %}
+                        <tr>
+                            <td><strong>{{ row.reference }}</strong></td>
+                            <td>{{ row.property_name }} &middot; {{ row.unit }}</td>
+                            <td>{{ row.tenant }}</td>
+                            <td>{{ row.date }}</td>
+                            <td>{{ row.method }}</td>
+                            <td class="num">KSh {{ row.billed|floatformat:2|intcomma }}</td>
+                            <td class="num money-in">KSh {{ row.collected|floatformat:2|intcomma }}</td>
+                            <td class="num {% if row.balance > 0 %}money-due{% endif %}">KSh {{ row.balance|floatformat:2|intcomma }}</td>
+                            <td>
+                                <span class="badge {{ row.status|lower }}">{{ row.status }}</span>
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="9" style="text-align:center; padding: 28px; color: #6b7280;">
+                                No financial transactions match the selected filters.
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    {% if rows %}
+                    <tfoot>
+                        <tr>
+                            <td colspan="6">Total Money Collected in View</td>
+                            <td class="num money-in">KSh {{ row_collected_sum|floatformat:2|intcomma }}</td>
+                            <td colspan="2"></td>
+                        </tr>
+                    </tfoot>
+                    {% endif %}
+                </table>
+            </div>
+        </section>
+    </main>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const menuBtn = document.getElementById("menu-btn");
+    const sidebar = document.getElementById("sidebar");
+    const closeBtn = document.getElementById("sidebar-close");
+    const backdrop = document.getElementById("sidebar-backdrop");
+
+    function setOpen(open) {
+        if (!sidebar || !backdrop || !menuBtn) return;
+        sidebar.classList.toggle("open", open);
+        backdrop.classList.toggle("active", open);
+        menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+        document.body.classList.toggle("drawer-open", open);
+    }
+
+    if (menuBtn) menuBtn.addEventListener("click", () => setOpen(!sidebar.classList.contains("open")));
+    if (closeBtn) closeBtn.addEventListener("click", () => setOpen(false));
+    if (backdrop) backdrop.addEventListener("click", () => setOpen(false));
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") setOpen(false); });
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rent Invoice #{{ invoice.id }}</title>
+    <style>
+        *,
+        *::before,
+        *::after {
+            box-sizing: border-box;
+        }
+
+        html {
+            -webkit-text-size-adjust: 100%;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f4f6f9;
+            color: #1f2937;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100dvh;
+            margin: 0;
+            padding: clamp(12px, 4vw, 24px);
+            overflow-x: hidden;
+        }
+
+        .card {
+            background: #ffffff;
+            border-radius: 10px;
+            border: 1px solid #e5e7eb;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+            width: 100%;
+            max-width: 520px;
+            padding: clamp(18px, 4vw, 32px);
+            min-width: 0;
+        }
+
+        .invoice-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            border-bottom: 2px solid #e9ecef;
+            padding-bottom: 16px;
+            margin-bottom: 20px;
+        }
+
+        .invoice-meta {
+            min-width: 0;
+        }
+
+        .title {
+            font-size: clamp(18px, 2.2vw, 21px);
+            font-weight: 700;
+            color: #111827;
+            margin: 0 0 4px;
+        }
+
+        .invoice-id {
+            color: #6c757d;
+            font-size: 12px;
+        }
+
+        .badge-pending {
+            background: #fff3cd;
+            color: #664d03;
+            padding: 5px 11px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        .details-group {
+            margin-bottom: 22px;
+            font-size: 14px;
+        }
+
+        .row-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 14px;
+            margin-bottom: 10px;
+            color: #495057;
+        }
+
+        .row-item > span:first-child {
+            flex-shrink: 0;
+        }
+
+        .row-item > span:last-child {
+            text-align: right;
+            overflow-wrap: anywhere;
+        }
+
+        .row-item.total {
+            font-size: 16px;
+            font-weight: 700;
+            color: #111827;
+            border-top: 1px solid #dee2e6;
+            padding-top: 12px;
+            margin-top: 12px;
+            margin-bottom: 0;
+        }
+
+        .form-group {
+            margin-bottom: 18px;
+        }
+
+        .form-group label {
+            display: block;
+            font-size: 12px;
+            font-weight: 600;
+            margin-bottom: 6px;
+            color: #374151;
+        }
+
+        .form-control {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1px solid #ced4da;
+            border-radius: 6px;
+            font-size: 15px;
+            min-height: 44px;
+            color: #111827;
+            background: #ffffff;
+        }
+
+        .form-control:focus {
+            outline: none;
+            border-color: #198754;
+            box-shadow: 0 0 0 3px rgba(25, 135, 84, 0.14);
+        }
+
+        .btn-pay {
+            width: 100%;
+            min-height: 46px;
+            padding: 12px 16px;
+            background: #198754;
+            color: #ffffff;
+            border: none;
+            border-radius: 6px;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s ease;
+        }
+
+        .btn-pay:hover {
+            background: #157347;
+        }
+
+        @media (max-width: 480px) {
+            .row-item {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 3px;
+                margin-bottom: 12px;
+            }
+
+            .row-item > span:last-child {
+                text-align: left;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <div class="invoice-header">
+        <div class="invoice-meta">
+            <h1 class="title">Rent Invoice</h1>
+            <small class="invoice-id">Invoice #INV-{{ invoice.id }}</small>
+        </div>
+        <span class="badge-pending">PAYMENT PENDING</span>
+    </div>
+
+    <div class="details-group">
+        <div class="row-item">
+            <span>Tenant Name:</span>
+            <span><strong>{{ invoice.tenant.get_full_name }}</strong></span>
+        </div>
+        <div class="row-item">
+            <span>Property:</span>
+            <span><strong>{{ invoice.lease.unit.property.name }}</strong></span>
+        </div>
+        <div class="row-item">
+            <span>Unit Allocated:</span>
+            <span><strong>{{ invoice.lease.unit.unit_number }}</strong></span>
+        </div>
+        <div class="row-item">
+            <span>Description:</span>
+            <span>{{ invoice.description }}</span>
+        </div>
+        <div class="row-item">
+            <span>Due Date:</span>
+            <span>{{ invoice.due_date|date:"M d, Y" }}</span>
+        </div>
+        <div class="row-item total">
+            <span>Total Payable Rent:</span>
+            <span>KES {{ invoice.amount }}</span>
+        </div>
+    </div>
+
+    <form method="post">
+        {% csrf_token %}
+        <div class="form-group">
+            <label for="phone_number">M-Pesa Express Phone Number *</label>
+            <input
+                type="tel"
+                inputmode="tel"
+                autocomplete="tel"
+                name="phone_number"
+                id="phone_number"
+                class="form-control"
+                value="{{ invoice.tenant.phone }}"
+                placeholder="e.g. 2547XXXXXXXX"
+                required
+            >
+        </div>
+
+        <button type="submit" class="btn-pay">Pay KES {{ invoice.amount }} &amp; Complete Registration</button>
+    </form>
+</div>
+
+</body>
+</html>
+```[cite: 15]
+
+---
+
+### 2. Request Lease Vacation (`request_vacate.html`)
+
+```html
+{% load static %}
+
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Request Lease Vacation | PropertyPro</title>
+    <link rel="stylesheet" href="{% static 'tenants/css/lease.css' %}">
+    <style>
+        .form-card {
+            background: #ffffff;
+            border: 1px solid #e5e7eb;
+            border-radius: 12px;
+            padding: clamp(18px, 3vw, 30px);
+            max-width: 680px;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+            min-width: 0;
+        }
+
+        .form-intro {
+            color: #6b7280;
+            font-size: 0.875rem;
+            line-height: 1.5;
+            margin-bottom: 22px;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+            min-width: 0;
+        }
+
+        .form-group label {
+            display: block;
+            font-weight: 600;
+            font-size: 0.875rem;
+            color: #374151;
+            margin-bottom: 8px;
+        }
+
+        .form-control {
+            width: 100%;
+            min-height: 44px;
+            padding: 10px 12px;
+            border: 1px solid #d1d5db;
+            border-radius: 8px;
+            font-size: 0.9rem;
+            font-family: inherit;
+            color: #111827;
+            background: #ffffff;
+        }
+
+        textarea.form-control {
+            resize: vertical;
+            min-height: 120px;
+        }
+
+        .form-control:focus {
+            outline: none;
+            border-color: #2563eb;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+        }
+
+        .form-actions {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 12px;
+            margin-top: 24px;
+        }
+
+        .btn-cancel {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 42px;
+            padding: 10px 18px;
+            background-color: #f3f4f6;
+            color: #374151;
+            text-decoration: none;
+            border-radius: 8px;
+            font-weight: 600;
+            font-size: 0.875rem;
+        }
+
+        .btn-cancel:hover {
+            background-color: #e5e7eb;
+        }
+
+        .btn-submit-danger {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 42px;
+            padding: 10px 18px;
+            background-color: #dc3545;
+            color: #ffffff;
+            border: none;
+            border-radius: 8px;
+            font-weight: 600;
+            font-size: 0.875rem;
+            cursor: pointer;
+        }
+
+        .btn-submit-danger:hover {
+            background-color: #bb2d3b;
+        }
+
+        @media (max-width: 600px) {
+            .form-actions {
+                flex-direction: column-reverse;
+                align-items: stretch;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="tenant-layout">
+
+    <div class="sidebar-backdrop" id="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar" id="sidebar" aria-label="Tenant navigation">
+        <div class="sidebar-logo">
+            <div class="logo-icon">PM</div>
+            <div class="logo-text">
+                <h2>PropertyPro</h2>
+                <span>Tenant Portal</span>
+            </div>
+            <button type="button" class="sidebar-close" id="sidebar-close" aria-label="Close navigation menu">
+                &times;
+            </button>
+        </div>
+
+        <nav class="navigation">
+            <a href="/tenant/dashboard/" class="nav-item">
+                <span class="icon" aria-hidden="true">▣</span>
+                <span class="nav-label">Dashboard</span>
+            </a>
+            <a href="/tenant/lease/" class="nav-item active">
+                <span class="icon" aria-hidden="true">▤</span>
+                <span class="nav-label">My Lease</span>
+            </a>
+            <a href="{% url 'tenant-payments-page' %}" class="nav-item">
+                <span class="icon" aria-hidden="true">₿</span>
+                <span class="nav-label">Payment History</span>
+            </a>
+        </nav>
+
+        <div class="sidebar-bottom">
+            <a href="/logout/" class="nav-item logout">
+                <span class="nav-icon" aria-hidden="true">↪</span>
+                <span class="nav-label">Logout</span>
+            </a>
+        </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <div class="main-content">
+
+        <!-- TOP HEADER -->
+        <header class="top-header">
+            <div class="header-left">
+                <button
+                    type="button"
+                    class="mobile-menu"
+                    id="mobile-menu"
+                    aria-label="Open navigation menu"
+                    aria-controls="sidebar"
+                    aria-expanded="false"
+                >
+                    ☰
+                </button>
+                <div class="page-heading">
+                    <h1>Request Lease Vacation</h1>
+                    <p>Submit a formal notice to vacate your rental unit.</p>
+                </div>
+            </div>
+        </header>
+
+        <!-- PAGE CONTENT -->
+        <main class="page-content">
+
+            <div class="form-card">
+                <form method="POST" action="{% url 'tenant-request-vacate-submit' %}">
+                    {% csrf_token %}
+
+                    <p class="form-intro">
+                        Please provide your planned move-out date and reason. Once submitted, management will review your request.
+                    </p>
+
+                    <div class="form-group">
+                        <label for="vacate_date">Intended Move-out Date</label>
+                        <input type="date" id="vacate_date" name="vacate_date" class="form-control" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="reason">Reason for Vacating</label>
+                        <textarea id="reason" name="reason" rows="5" class="form-control" placeholder="Specify your reason for leaving..." required></textarea>
+                    </div>
+
+                    <div class="form-actions">
+                        <a href="/tenant/lease/" class="btn-cancel">Cancel</a>
+                        <button type="submit" class="btn-submit-danger">Submit Vacation Notice</button>
+                    </div>
+                </form>
+            </div>
+
+        </main>
+
+    </div>
+
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const menuBtn = document.getElementById("mobile-menu");
+    const sidebar = document.getElementById("sidebar");
+    const closeBtn = document.getElementById("sidebar-close");
+    const backdrop = document.getElementById("sidebar-backdrop");
+
+    function setDrawerOpen(isOpen) {
+        if (!sidebar || !backdrop || !menuBtn) return;
+        sidebar.classList.toggle("sidebar-open", isOpen);
+        backdrop.classList.toggle("active", isOpen);
+        menuBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+        document.body.classList.toggle("drawer-open", isOpen);
+    }
+
+    if (menuBtn) {
+        menuBtn.addEventListener("click", function (e) {
+            e.stopPropagation();
+            setDrawerOpen(!sidebar.classList.contains("sidebar-open"));
+        });
+    }
+
+    if (closeBtn) {
+        closeBtn.addEventListener("click", function () {
+            setDrawerOpen(false);
+        });
+    }
+
+    if (backdrop) {
+        backdrop.addEventListener("click", function () {
+            setDrawerOpen(false);
+        });
+    }
+
+    document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+            setDrawerOpen(false);
+        }
+    });
+});
+</script>
+
+</body>
+
+</html>

@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Register Tenant Account</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f4f6f9;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+        .card {
+            background: #fff;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+            width: 100%;
+            max-width: 560px;
+            padding: 32px;
+            box-sizing: border-box;
+        }
+        .title { font-size: 22px; font-weight: 700; text-align: center; margin-bottom: 4px; color: #111; }
+        .subtitle { font-size: 13px; color: #6c757d; text-align: center; margin-bottom: 24px; }
+        .row { display: flex; gap: 12px; }
+        .col { flex: 1; }
+        .form-group { margin-bottom: 14px; }
+        .form-group label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; color: #333; }
+        .form-control {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1px solid #ced4da;
+            border-radius: 6px;
+            box-sizing: border-box;
+            font-size: 14px;
+            background-color: #fff;
+            height: 40px;
+        }
+        input[type="file"].form-control {
+            padding: 7px 10px;
+        }
+        select.form-control { height: 40px; }
+        .btn-primary {
+            width: 100%;
+            padding: 12px;
+            background: #0d6efd;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            margin-top: 10px;
+        }
+        .btn-primary:hover { background: #0b5ed7; }
+        .footer { text-align: center; margin-top: 16px; font-size: 13px; color: #6c757d; }
+        .footer a { color: #0d6efd; text-decoration: none; font-weight: 600; }
+        .error { color: #dc3545; font-size: 12px; margin-top: 4px; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <div class="title">Register Tenant Account</div>
+    <div class="subtitle">Onboard a tenant and assign tenancy details</div>
+
+    <form method="post" enctype="multipart/form-data" id="tenantRegisterForm">
+        {% csrf_token %}
+
+        {% if form.non_field_errors %}
+            <div class="error" style="margin-bottom: 12px;">{{ form.non_field_errors }}</div>
+        {% endif %}
+
+        <!-- First & Last Name -->
+        <div class="row">
+            <div class="col form-group">
+                <label for="{{ form.first_name.id_for_label }}">First Name *</label>
+                {{ form.first_name }}
+                {% for err in form.first_name.errors %}<div class="error">{{ err }}</div>{% endfor %}
+            </div>
+            <div class="col form-group">
+                <label for="{{ form.last_name.id_for_label }}">Last Name *</label>
+                {{ form.last_name }}
+                {% for err in form.last_name.errors %}<div class="error">{{ err }}</div>{% endfor %}
+            </div>
+        </div>
+
+        <!-- Email & Phone -->
+        <div class="row">
+            <div class="col form-group">
+                <label for="{{ form.email.id_for_label }}">Email Address *</label>
+                {{ form.email }}
+                {% for err in form.email.errors %}<div class="error">{{ err }}</div>{% endfor %}
+            </div>
+            <div class="col form-group">
+                <label for="{{ form.phone.id_for_label }}">Phone Number *</label>
+                {{ form.phone }}
+                {% for err in form.phone.errors %}<div class="error">{{ err }}</div>{% endfor %}
+            </div>
+        </div>
+
+        <!-- National ID & KRA PIN -->
+        <div class="row">
+            <div class="col form-group">
+                <label for="{{ form.national_id.id_for_label }}">National ID / Passport Number *</label>
+                {{ form.national_id }}
+                {% for err in form.national_id.errors %}<div class="error">{{ err }}</div>{% endfor %}
+            </div>
+            <div class="col form-group">
+                <label for="{{ form.kra_pin.id_for_label }}">KRA PIN *</label>
+                {{ form.kra_pin }}
+                {% for err in form.kra_pin.errors %}<div class="error">{{ err }}</div>{% endfor %}
+            </div>
+        </div>
+
+        <!-- ID Copy Upload -->
+        <div class="form-group">
+            <label for="{{ form.id_document.id_for_label }}">Copy of National ID / Passport *</label>
+            {{ form.id_document }}
+            {% for err in form.id_document.errors %}<div class="error">{{ err }}</div>{% endfor %}
+        </div>
+
+        <!-- Employment Status & Employer -->
+        <div class="row">
+            <div class="col form-group">
+                <label for="{{ form.employment_status.id_for_label }}">Employment Status *</label>
+                {{ form.employment_status }}
+                {% for err in form.employment_status.errors %}<div class="error">{{ err }}</div>{% endfor %}
+            </div>
+            <div class="col form-group">
+                <label for="{{ form.employer_name.id_for_label }}">Employer / Organization / School</label>
+                {{ form.employer_name }}
+                {% for err in form.employer_name.errors %}<div class="error">{{ err }}</div>{% endfor %}
+            </div>
+        </div>
+
+        <!-- Property Select -->
+        <div class="form-group">
+            <label for="{{ form.property_obj.id_for_label }}">Property / Building *</label>
+            {{ form.property_obj }}
+            {% for err in form.property_obj.errors %}<div class="error">{{ err }}</div>{% endfor %}
+        </div>
+
+        <!-- Unit & Unit Type -->
+        <div class="row">
+            <div class="col form-group">
+                <label for="{{ form.unit.id_for_label }}">Unit Number *</label>
+                {{ form.unit }}
+                {% for err in form.unit.errors %}<div class="error">{{ err }}</div>{% endfor %}
+            </div>
+            <div class="col form-group">
+                <label for="{{ form.unit_type.id_for_label }}">Unit Type *</label>
+                {{ form.unit_type }}
+                {% for err in form.unit_type.errors %}<div class="error">{{ err }}</div>{% endfor %}
+            </div>
+        </div>
+
+        <!-- Next of Kin -->
+        <div class="row">
+            <div class="col form-group">
+                <label for="{{ form.emergency_contact_name.id_for_label }}">Next of Kin Name</label>
+                {{ form.emergency_contact_name }}
+                {% for err in form.emergency_contact_name.errors %}<div class="error">{{ err }}</div>{% endfor %}
+            </div>
+            <div class="col form-group">
+                <label for="{{ form.next_of_kin_phone.id_for_label }}">Next of Kin Phone Number *</label>
+                {{ form.next_of_kin_phone }}
+                {% for err in form.next_of_kin_phone.errors %}<div class="error">{{ err }}</div>{% endfor %}
+            </div>
+        </div>
+
+        <button type="submit" class="btn-primary">Create Tenant Account</button>
+
+        <div class="footer">
+            Back to <a href="{% url 'management-tenants' %}">Tenants</a> or <a href="{% url 'tenant-login' %}">Tenant Login</a>
+        </div>
+    </form>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const propertySelect = document.getElementById("{{ form.property_obj.id_for_label }}");
+    const unitSelect = document.getElementById("{{ form.unit.id_for_label }}");
+    const unitTypeSelect = document.getElementById("{{ form.unit_type.id_for_label }}");
+
+    propertySelect.addEventListener("change", function () {
+        const propertyId = this.value;
+
+        unitSelect.innerHTML = '<option value="">Select Unit</option>';
+        unitTypeSelect.innerHTML = '<option value="">- Select an option -</option>';
+
+        if (!propertyId) return;
+
+        fetch(`{% url 'ajax_load_units' %}?property_id=${propertyId}`)
+            .then(response => response.json())
+            .then(data => {
+                data.units.forEach(unit => {
+                    const option = document.createElement("option");
+                    option.value = unit.id;
+                    option.textContent = unit.unit_number;
+                    if (unit.unit_type) {
+                        option.dataset.unitType = unit.unit_type;
+                    }
+                    unitSelect.appendChild(option);
+                });
+
+                data.unit_types.forEach(ut => {
+                    const option = document.createElement("option");
+                    option.value = ut.id;
+                    option.textContent = ut.name;
+                    unitTypeSelect.appendChild(option);
+                });
+            })
+            .catch(error => console.error("Error loading property details:", error));
+    });
+
+    unitSelect.addEventListener("change", function () {
+        const selectedOption = this.options[this.selectedIndex];
+        const unitTypeId = selectedOption.dataset.unitType;
+        if (unitTypeId && unitTypeSelect) {
+            unitTypeSelect.value = unitTypeId;
+        }
+    });
+});
+</script>
+
+</body>
+</html>

@@ -1,0 +1,277 @@
+{% load static %}
+
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My Lease | PropertyPro</title>
+    <link rel="stylesheet" href="{% static 'tenants/css/lease.css' %}">
+</head>
+
+<body>
+
+<div class="tenant-layout">
+
+    <div class="sidebar-backdrop" id="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar" id="sidebar" aria-label="Tenant navigation">
+        <div class="sidebar-logo">
+            <div class="logo-icon">PM</div>
+            <div class="logo-text">
+                <h2>PropertyPro</h2>
+                <span>Tenant Portal</span>
+            </div>
+            <button type="button" class="sidebar-close" id="sidebar-close" aria-label="Close navigation menu">
+                &times;
+            </button>
+        </div>
+
+        <nav class="navigation">
+            <a href="/tenant/dashboard/" class="nav-item">
+                <span class="icon" aria-hidden="true">▣</span>
+                <span class="nav-label">Dashboard</span>
+            </a>
+            <a href="/tenant/lease/" class="nav-item active">
+                <span class="icon" aria-hidden="true">▤</span>
+                <span class="nav-label">My Lease</span>
+            </a>
+            <a href="{% url 'tenant-payments-page' %}" class="nav-item">
+                <span class="icon" aria-hidden="true">₿</span>
+                <span class="nav-label">Payment History</span>
+            </a>
+        </nav>
+
+        <div class="sidebar-bottom">
+            <a href="/logout/" class="nav-item logout">
+                <span class="nav-icon" aria-hidden="true">↪</span>
+                <span class="nav-label">Logout</span>
+            </a>
+        </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <div class="main-content">
+
+        <!-- TOP HEADER -->
+        <header class="top-header">
+            <div class="header-left">
+                <button
+                    type="button"
+                    class="mobile-menu"
+                    id="mobile-menu"
+                    aria-label="Open navigation menu"
+                    aria-controls="sidebar"
+                    aria-expanded="false"
+                >
+                    ☰
+                </button>
+                <div class="page-heading">
+                    <h1>My Lease</h1>
+                    <p>View your current tenancy information and manage move-out notices.</p>
+                </div>
+            </div>
+
+            <div class="header-user">
+                <div class="user-avatar" id="user-avatar">T</div>
+                <div class="user-details">
+                    <strong id="topbar-username">Tenant</strong>
+                    <span>Tenant</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- PAGE CONTENT -->
+        <main class="page-content">
+
+            <!-- LOADING STATE -->
+            <div id="lease-loading" class="state-card">
+                <div class="spinner"></div>
+                <p>Loading your lease information...</p>
+            </div>
+
+            <!-- ERROR STATE -->
+            <div id="lease-error" class="state-card error-state" style="display:none;">
+                <h3>Unable to load lease</h3>
+                <p id="lease-error-message">Something went wrong while loading your lease.</p>
+                <button type="button" class="btn-retry" onclick="loadLease()">Try Again</button>
+            </div>
+
+            <!-- NO LEASE STATE -->
+            <div id="no-lease" class="state-card" style="display:none;">
+                <div class="empty-icon">📄</div>
+                <h3>No Active Lease</h3>
+                <p>You currently do not have an active lease attached to this profile.</p>
+            </div>
+
+            <!-- LEASE CONTENT -->
+            <section id="lease-content" style="display:none;">
+
+                <!-- STATUS & REDIRECT ACTION BUTTON -->
+                <section class="lease-status-card">
+                    <div class="status-info">
+                        <span class="label">Lease Status</span>
+                        <h2 id="lease-status">-</h2>
+                    </div>
+
+                    <div class="status-actions">
+                        <span id="lease-status-badge" class="status-badge">-</span>
+                        <a href="{% url 'tenant-request-vacate-page' %}" id="btn-request-vacation" class="btn-vacate">
+                            Request Vacation
+                        </a>
+                    </div>
+                </section>
+
+                <!-- PROPERTY INFORMATION -->
+                <section class="section-card">
+                    <div class="section-title">
+                        <div>
+                            <h2>Property Information</h2>
+                            <p>Details about your current property.</p>
+                        </div>
+                    </div>
+
+                    <div class="details-grid">
+                        <div class="detail-item">
+                            <span class="detail-label">Property</span>
+                            <strong id="property-name">-</strong>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Address</span>
+                            <strong id="property-address">-</strong>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">City</span>
+                            <strong id="property-city">-</strong>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- UNIT INFORMATION -->
+                <section class="section-card">
+                    <div class="section-title">
+                        <div>
+                            <h2>Unit Information</h2>
+                            <p>Details about your rented unit.</p>
+                        </div>
+                    </div>
+
+                    <div class="details-grid">
+                        <div class="detail-item">
+                            <span class="detail-label">Unit Number</span>
+                            <strong id="unit-number">-</strong>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Unit Type</span>
+                            <strong id="unit-type">-</strong>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Floor</span>
+                            <strong id="unit-floor">-</strong>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- RENT INFORMATION -->
+                <section class="section-card">
+                    <div class="section-title">
+                        <div>
+                            <h2>Rent Information</h2>
+                            <p>Your current rental payment information.</p>
+                        </div>
+                    </div>
+
+                    <div class="details-grid">
+                        <div class="detail-item">
+                            <span class="detail-label">Monthly Rent</span>
+                            <strong id="monthly-rent">KSh 0.00</strong>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Security Deposit</span>
+                            <strong id="deposit-amount">KSh 0.00</strong>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- VACATION / EVACUATION NOTICES HISTORY -->
+                <section class="section-card" id="vacation-history-section">
+                    <div class="section-title">
+                        <div>
+                            <h2>Submitted Vacation Requests</h2>
+                            <p>Track the status of your move-out notices sent to management.</p>
+                        </div>
+                    </div>
+
+                    <div class="table-wrapper">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Vacate Date</th>
+                                    <th>Reason</th>
+                                    <th>Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="vacation-requests-list">
+                                <tr>
+                                    <td colspan="3" class="empty-table-cell">No requests submitted yet.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+            </section>
+
+        </main>
+
+    </div>
+
+</div>
+
+<script src="{% static 'tenants/js/lease.js' %}"></script>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const menuBtn = document.getElementById("mobile-menu");
+    const sidebar = document.getElementById("sidebar");
+    const closeBtn = document.getElementById("sidebar-close");
+    const backdrop = document.getElementById("sidebar-backdrop");
+
+    function setDrawerOpen(isOpen) {
+        if (!sidebar || !backdrop || !menuBtn) return;
+        sidebar.classList.toggle("sidebar-open", isOpen);
+        backdrop.classList.toggle("active", isOpen);
+        menuBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+        document.body.classList.toggle("drawer-open", isOpen);
+    }
+
+    if (menuBtn) {
+        menuBtn.addEventListener("click", function (e) {
+            e.stopPropagation();
+            setDrawerOpen(!sidebar.classList.contains("sidebar-open"));
+        });
+    }
+
+    if (closeBtn) {
+        closeBtn.addEventListener("click", function () {
+            setDrawerOpen(false);
+        });
+    }
+
+    if (backdrop) {
+        backdrop.addEventListener("click", function () {
+            setDrawerOpen(false);
+        });
+    }
+
+    document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+            setDrawerOpen(false);
+        }
+    });
+});
+</script>
+</body>
+
+</html>

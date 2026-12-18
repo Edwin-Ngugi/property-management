@@ -1,0 +1,5369 @@
+from datetime import datetime
+from decimal import Decimal
+import io
+import json
+
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
+from django.contrib.messages import get_messages
+from django.core.exceptions import ValidationError
+from django.core.mail import EmailMessage
+from django.db import transaction
+from django.db.models import (
+    Count,
+    DecimalField,
+    ExpressionWrapper,
+    F,
+    Prefetch,
+    Q,
+    Sum,
+    Value,
+)
+from django.db.models.functions import Coalesce
+from django.http import FileResponse, HttpResponse
+from django.middleware.csrf import rotate_token
+from django.shortcuts import get_object_or_404, redirect, render
+from django.template.loader import render_to_string
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.generic import TemplateView
+
+from .access import (
+    MANAGEMENT_ROLES,
+    is_management_user,
+    management_access_required,
+)
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+from datetime import date, timedelta
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.platypus import (
+    HRFlowable,
+    Image,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
+
+from properties.models import (
+    Expense,
+    Lease,
+    Payment,
+    Property,
+    RentInvoice,
+    TaxObligation,
+    Tenant,
+    Unit,
+    VacationRequest,
+    sync_property_mri_obligation,
+)
+
+from properties.services import (
+    generate_monthly_invoices,
+)
+from tenants.models import MaintenanceRequest
+from .forms import BulkInvoiceGenerationForm, SingleInvoiceForm
+from .models import Notification
+from .reports.financial_reports import generate_financial_report
+
+try:
+    from weasyprint import HTML
+    WEASYPRINT_AVAILABLE = True
+except ImportError:
+    WEASYPRINT_AVAILABLE = False
+
+
+# =========================================================
+# MANAGEMENT ACCESS & ROLES
+# =========================================================
+
+MANAGEMENT_ROLES = {
+    "ADMIN",
+    "COMPANY_ADMIN",
+    "MANAGER",
+    "PROPERTY_MANAGER",
+    "ACCOUNTANT",
+    "CARETAKER",
+    "STAFF",
+}
+
+
+def is_management_user(user):
+    """Utility function to verify management permissions."""
+    if not user or not user.is_authenticated:
+        return False
+    role = str(getattr(user, "role", "")).upper()
+    return bool(
+        role in MANAGEMENT_ROLES
+        or getattr(user, "is_staff", False)
+        or getattr(user, "is_superuser", False)
+    )
+
+
+class ManagementRequiredMixin(UserPassesTestMixin):
+    """Ensures only Management/Company Staff can access management views."""
+    login_url = "management-login"
+
+    def test_func(self):
+        return is_management_user(self.request.user)
+
+    def handle_no_permission(self):
+        if not self.request.user.is_authenticated:
+            return redirect(self.login_url)
+
+        logout(self.request)
+        messages.error(self.request, "Access denied. Management credentials required.")
+        return redirect(self.login_url)
+
+
+class ManagementDashboardView(LoginRequiredMixin, ManagementRequiredMixin, TemplateView):
+    template_name = "portal_management/dashboard.html"
+    login_url = "management-login"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        return context
+
+
+def management_access_required(view_func):
+    """Decorator enforcing management authentication and role access."""
+
+    def wrapper(request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return redirect("/management/login/?expired=1")
+
+        if not is_management_user(request.user):
+            return render(
+                request,
+                "management/login.html",
+                status=403,
+            )
+
+        return view_func(request, *args, **kwargs)
+
+    return wrapper
+
+
+# =========================================================
+# AUTHENTICATION VIEWS
+# =========================================================
+
+
+@ensure_csrf_cookie
+def management_login_view(request):
+    if request.user.is_authenticated:
+        if is_management_user(request.user):
+            return redirect("management-dashboard")
+        logout(request)
+        messages.warning(
+            request, "Your account lacks management permissions."
+        )
+
+    session_expired = request.GET.get("expired") == "1"
+
+    if request.method == "POST":
+        username_input = (request.POST.get("username") or "").strip()
+        password_input = request.POST.get("password") or ""
+
+        user = authenticate(
+            request, username=username_input, password=password_input
+        )
+
+        if user is not None:
+            if is_management_user(user):
+                login(request, user)
+                rotate_token(request)
+
+                if not request.POST.get("remember_me"):
+                    request.session.set_expiry(0)
+
+                next_url = request.GET.get("next")
+                if next_url:
+                    return redirect(next_url)
+                return redirect("management-dashboard")
+
+            messages.error(
+                request, "Access restricted to management personnel only."
+            )
+        else:
+            messages.error(
+                request,
+                "Invalid credentials. Please check your username and password.",
+            )
+
+        return render(
+            request,
+            "management/login.html",
+            {"session_expired": False},
+        )
+
+    storage = get_messages(request)
+    for _ in storage:
+        pass
+
+    return render(
+        request,
+        "management/login.html",
+        {"session_expired": session_expired},
+    )
+
+
+def management_logout_view(request):
+    logout(request)
+    return redirect("management-login")
+
+
+# =========================================================
+# QUERYSET SCOPING
+# =========================================================
+
+
+def get_company(request):
+    return getattr(request.user, "company", None)
+
+
+def get_accessible_properties(request):
+    user = request.user
+    company = get_company(request)
+
+    if not company:
+        return Property.objects.none()
+
+    properties = Property.objects.filter(company=company)
+    role = str(getattr(user, "role", "")).upper()
+
+    if role in {"ADMIN", "COMPANY_ADMIN", "ACCOUNTANT"} or user.is_staff or user.is_superuser:
+        return properties
+
+    if role in {"MANAGER", "PROPERTY_MANAGER", "CARETAKER", "STAFF"}:
+        return properties.filter(
+            staff_assignments__user=user
+        ).distinct()
+
+    return Property.objects.none()
+
+
+# =========================================================
+# DASHBOARD
+# =========================================================
+
+
+@management_access_required
+def management_dashboard(request):
+    """
+    Main PropertyPro management dashboard.
+    Focuses on aggregate business performance metrics, optional property filtering,
+    and occupancy rate analytics.
+    """
+    user = request.user
+    company = getattr(user, "company", None)
+    accessible_properties = get_accessible_properties(request).order_by("name")
+
+    selected_property_id = (request.GET.get("property") or "").strip()
+    selected_property = None
+    if selected_property_id.isdigit():
+        selected_property = accessible_properties.filter(pk=int(selected_property_id)).first()
+
+    scoped_properties = (
+        accessible_properties.filter(pk=selected_property.pk)
+        if selected_property
+        else accessible_properties
+    )
+
+    if company is None or not accessible_properties.exists():
+        context = {
+            "properties": accessible_properties,
+            "selected_property": selected_property,
+            "selected_property_id": selected_property_id,
+            "rental_income": Decimal("0.00"),
+            "outstanding_rent": Decimal("0.00"),
+            "collection_rate": Decimal("0.00"),
+            "expected_rent": Decimal("0.00"),
+            "overdue_amount": Decimal("0.00"),
+            "total_expenses": Decimal("0.00"),
+            "net_income": Decimal("0.00"),
+            "net_operating_income": Decimal("0.00"),
+            "noi": Decimal("0.00"),
+            "pending_payment_count": 0,
+            "monthly_labels": [],
+            "monthly_income": [],
+            "occupancy_rate": Decimal("0.00"),
+            "occupied_units": 0,
+            "total_units": 0,
+            "vacant_units": 0,
+            "occupancy_labels": [],
+            "occupancy_rates": [],
+            "overdue_invoice_count": 0,
+            "partial_invoice_count": 0,
+            "recent_payments": [],
+        }
+        return render(request, "management/dashboard.html", context)
+
+    invoices = RentInvoice.objects.filter(lease__unit__property__in=scoped_properties)
+    leases = Lease.objects.filter(unit__property__in=scoped_properties)
+    payments = Payment.objects.filter(
+        invoice__lease__unit__property__in=scoped_properties,
+        status=Payment.Status.COMPLETED if hasattr(Payment, "Status") else "COMPLETED",
+    )
+    expenses = Expense.objects.filter(property__in=scoped_properties)
+    units_qs = Unit.objects.filter(property__in=scoped_properties)
+
+    today = timezone.localdate()
+
+    rental_income = payments.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    total_expenses = expenses.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    net_income = rental_income - total_expenses
+
+    expected_rent = (
+        leases.filter(status=Lease.Status.ACTIVE).aggregate(total=Sum("monthly_rent"))["total"]
+        or Decimal("0.00")
+    )
+
+    balance_expr = ExpressionWrapper(
+        F("amount_due") - Coalesce(F("amount_paid"), Decimal("0.00")),
+        output_field=DecimalField(),
+    )
+
+    outstanding_rent = (
+        invoices.annotate(balance=balance_expr)
+        .filter(balance__gt=0)
+        .aggregate(total=Sum("balance"))["total"]
+        or Decimal("0.00")
+    )
+
+    total_due = invoices.aggregate(total=Sum("amount_due"))["total"] or Decimal("0.00")
+
+    if total_due > Decimal("0.00"):
+        collection_rate = (rental_income / total_due) * Decimal("100")
+    else:
+        collection_rate = Decimal("0.00")
+
+    collection_rate = min(collection_rate, Decimal("100.00"))
+
+    overdue_invoices = invoices.filter(
+        Q(status=RentInvoice.Status.OVERDUE)
+        | Q(
+            due_date__lt=today,
+            status__in=[RentInvoice.Status.UNPAID, RentInvoice.Status.PARTIAL],
+        )
+    )
+
+    overdue_amount = (
+        overdue_invoices.annotate(balance=balance_expr)
+        .filter(balance__gt=0)
+        .aggregate(total=Sum("balance"))["total"]
+        or Decimal("0.00")
+    )
+
+    overdue_invoice_count = overdue_invoices.count()
+    partial_invoice_count = invoices.filter(status=RentInvoice.Status.PARTIAL).count()
+    pending_payment_count = Payment.objects.filter(
+        invoice__lease__unit__property__in=scoped_properties,
+        status="PENDING",
+    ).count()
+
+    recent_payments = payments.select_related(
+        "invoice__lease__tenant__user",
+        "invoice__lease__unit__property",
+    ).order_by("-id")[:6]
+
+    total_units = units_qs.count()
+    occupied_units = (
+        leases.filter(status=Lease.Status.ACTIVE).values("unit_id").distinct().count()
+    )
+    vacant_units = max(total_units - occupied_units, 0)
+    occupancy_rate = (
+        min((Decimal(occupied_units) / Decimal(total_units)) * Decimal("100"), Decimal("100.00"))
+        if total_units > 0
+        else Decimal("0.00")
+    )
+
+    first_month = today.replace(day=1)
+    months = []
+    current = first_month
+
+    for _ in range(6):
+        months.append(current)
+        if current.month == 1:
+            current = current.replace(year=current.year - 1, month=12)
+        else:
+            current = current.replace(month=current.month - 1)
+
+    months.reverse()
+    monthly_labels = []
+    monthly_income = []
+    occupancy_rates = []
+
+    lease_records = list(leases.values("unit_id", "start_date", "end_date"))
+
+    for month in months:
+        if month.month == 12:
+            next_month = month.replace(year=month.year + 1, month=1, day=1)
+        else:
+            next_month = month.replace(month=month.month + 1, day=1)
+
+        month_income = (
+            payments.filter(
+                payment_date__year=month.year,
+                payment_date__month=month.month,
+            ).aggregate(total=Sum("amount"))["total"]
+            or Decimal("0.00")
+        )
+
+        monthly_labels.append(month.strftime("%b"))
+        monthly_income.append(float(month_income))
+
+        occ_unit_ids = {
+            ls["unit_id"]
+            for ls in lease_records
+            if ls["unit_id"]
+            and ls["start_date"]
+            and ls["start_date"] < next_month
+            and (ls["end_date"] is None or ls["end_date"] >= month)
+        }
+        month_occ = (
+            min((len(occ_unit_ids) / total_units) * 100.0, 100.0)
+            if total_units > 0
+            else 0.0
+        )
+        occupancy_rates.append(round(month_occ, 1))
+
+    context = {
+        "properties": accessible_properties,
+        "selected_property": selected_property,
+        "selected_property_id": selected_property_id,
+        "rental_income": rental_income,
+        "total_expenses": total_expenses,
+        "net_income": net_income,
+        "net_operating_income": net_income,
+        "noi": net_income,
+        "outstanding_rent": outstanding_rent,
+        "collection_rate": round(collection_rate, 2),
+        "expected_rent": expected_rent,
+        "overdue_amount": overdue_amount,
+        "pending_payment_count": pending_payment_count,
+        "overdue_invoice_count": overdue_invoice_count,
+        "partial_invoice_count": partial_invoice_count,
+        "monthly_labels": monthly_labels,
+        "monthly_income": monthly_income,
+        "occupancy_rate": round(occupancy_rate, 2),
+        "occupied_units": occupied_units,
+        "total_units": total_units,
+        "vacant_units": vacant_units,
+        "occupancy_labels": monthly_labels,
+        "occupancy_rates": occupancy_rates,
+        "recent_payments": recent_payments,
+    }
+
+    return render(request, "management/dashboard.html", context)
+
+
+# =========================================================
+# PROPERTIES
+# =========================================================
+
+
+@management_access_required
+def management_properties(request):
+    properties = (
+        get_accessible_properties(request)
+        .annotate(unit_count=Count("units"))
+        .order_by("name")
+    )
+    return render(
+        request,
+        "management/property_list.html",
+        {"properties": properties},
+    )
+
+
+@management_access_required
+def property_detail(request, pk):
+    properties = get_accessible_properties(request)
+    property_obj = get_object_or_404(properties, pk=pk)
+    units = property_obj.units.order_by("unit_number")
+
+    invoices = (
+        RentInvoice.objects.filter(lease__unit__property=property_obj)
+        .select_related(
+            "lease__tenant__user",
+            "lease__unit",
+            "lease__unit__property",
+        )
+        .order_by("-billing_month", "-created_at")
+    )
+
+    unit_type_counts = (
+        units.values("unit_type")
+        .annotate(count=Count("id"))
+        .order_by("unit_type")
+    )
+    display_map = (
+        dict(Unit.UnitType.choices)
+        if hasattr(Unit, "UnitType") and hasattr(Unit.UnitType, "choices")
+        else {}
+    )
+    type_summary = [
+        {
+            "label": display_map.get(
+                item["unit_type"],
+                str(item["unit_type"]).replace("_", " ").title() if item["unit_type"] else "Standard",
+            ),
+            "count": item["count"],
+        }
+        for item in unit_type_counts
+    ]
+
+    context = {
+        "property": property_obj,
+        "units": units,
+        "invoices": invoices,
+        "type_summary": type_summary,
+    }
+    return render(request, "management/property_detail.html", context)
+
+
+# =========================================================
+# UNITS
+# =========================================================
+
+
+@management_access_required
+def management_units(request):
+    properties = get_accessible_properties(request)
+    units = (
+        Unit.objects.filter(property__in=properties)
+        .select_related("property")
+        .order_by("property__name", "unit_number")
+    )
+
+    return render(
+        request,
+        "management/units.html",
+        {"units": units},
+    )
+
+
+# =========================================================
+# TENANTS & VACATED RECORDS
+# =========================================================
+
+
+def _build_tenant_queryset(properties, company):
+    invoice_balance_expr = ExpressionWrapper(
+        F("leases__invoices__amount_due")
+        - Coalesce(
+            F("leases__invoices__amount_paid"),
+            Value(Decimal("0.00")),
+            output_field=DecimalField(),
+        ),
+        output_field=DecimalField(),
+    )
+
+    scope_filter = Q(leases__unit__property__in=properties) | Q(unit__property__in=properties)
+    if company is not None:
+        scope_filter = scope_filter | Q(company=company)
+
+    return (
+        Tenant.objects.filter(scope_filter)
+        .select_related("user", "company", "unit", "unit__property")
+        .prefetch_related(
+            Prefetch(
+                "leases",
+                queryset=Lease.objects.select_related("unit", "unit__property").order_by(
+                    "-start_date", "-id"
+                ),
+            ),
+            "leases__invoices",
+        )
+        .annotate(
+            calculated_balance=Coalesce(
+                Sum(
+                    invoice_balance_expr,
+                    filter=Q(
+                        leases__invoices__status__in=[
+                            RentInvoice.Status.UNPAID,
+                            RentInvoice.Status.PARTIAL,
+                            RentInvoice.Status.OVERDUE,
+                        ]
+                    ),
+                ),
+                Value(Decimal("0.00")),
+                output_field=DecimalField(),
+            )
+        )
+        .distinct()
+    )
+
+
+@management_access_required
+def management_tenants(request):
+    properties = get_accessible_properties(request)
+    company = get_company(request)
+
+    base_tenants = _build_tenant_queryset(properties, company)
+
+    search_query = request.GET.get("search", "").strip()
+    selected_property = request.GET.get("property", "")
+    selected_balance = request.GET.get("balance_status", "")
+    selected_occupancy = request.GET.get("occupancy", "all").strip().upper()
+
+    filtered_qs = base_tenants
+
+    if search_query:
+        filtered_qs = filtered_qs.filter(
+            Q(user__first_name__icontains=search_query)
+            | Q(user__last_name__icontains=search_query)
+            | Q(user__username__icontains=search_query)
+            | Q(user__email__icontains=search_query)
+            | Q(phone__icontains=search_query)
+            | Q(next_of_kin_phone__icontains=search_query)
+            | Q(national_id__icontains=search_query)
+            | Q(kra_pin__icontains=search_query)
+            | Q(employer_name__icontains=search_query)
+            | Q(leases__unit__unit_number__icontains=search_query)
+            | Q(unit__unit_number__icontains=search_query)
+        ).distinct()
+
+    if selected_property:
+        filtered_qs = filtered_qs.filter(
+            Q(leases__unit__property_id=selected_property)
+            | Q(unit__property_id=selected_property)
+        ).distinct()
+
+    if selected_balance == "has_balance":
+        filtered_qs = filtered_qs.filter(calculated_balance__gt=0)
+    elif selected_balance == "clear":
+        filtered_qs = filtered_qs.filter(calculated_balance__lte=0)
+
+    vacated_qs = filtered_qs.filter(
+        Q(occupancy_status=Tenant.OccupancyStatus.VACATED)
+        | Q(vacated_at__isnull=False)
+    ).order_by("-vacated_at", "-updated_at")
+
+    if selected_occupancy == Tenant.OccupancyStatus.VACATED:
+        tenants_display = vacated_qs
+    elif selected_occupancy == Tenant.OccupancyStatus.ACTIVE:
+        tenants_display = filtered_qs.exclude(
+            Q(occupancy_status=Tenant.OccupancyStatus.VACATED)
+            | Q(vacated_at__isnull=False)
+        )
+    else:
+        tenants_display = filtered_qs
+
+    total_tenants = tenants_display.count()
+    total_with_balance = tenants_display.filter(calculated_balance__gt=0).count()
+    total_balance_amount = (
+        tenants_display.aggregate(total=Sum("calculated_balance"))["total"]
+        or Decimal("0.00")
+    )
+
+    context = {
+        "tenants": tenants_display,
+        "vacated_tenants": vacated_qs,
+        "properties": properties,
+        "search_query": search_query,
+        "selected_property": selected_property,
+        "selected_balance": selected_balance,
+        "selected_occupancy": selected_occupancy if selected_occupancy in {"ACTIVE", "VACATED"} else "all",
+        "total_tenants": total_tenants,
+        "total_with_balance": total_with_balance,
+        "total_balance_amount": total_balance_amount,
+    }
+
+    return render(
+        request,
+        "management/tenant_list.html",
+        context,
+    )
+
+
+@management_access_required
+def management_vacation_requests(request):
+    user_company = getattr(request.user, "company", None)
+    vacate_requests = VacationRequest.objects.select_related(
+        "tenant",
+        "tenant__user",
+        "lease",
+        "lease__unit",
+        "lease__unit__property",
+    )
+
+    if user_company:
+        vacate_requests = vacate_requests.filter(
+            lease__unit__property__company=user_company
+        )
+
+    status_filter = request.GET.get("status", "").strip().upper()
+    if status_filter in VacationRequest.Status.values:
+        vacate_requests = vacate_requests.filter(status=status_filter)
+
+    search_query = request.GET.get("q", "").strip()
+    if search_query:
+        vacate_requests = vacate_requests.filter(
+            Q(tenant__user__first_name__icontains=search_query)
+            | Q(tenant__user__last_name__icontains=search_query)
+            | Q(tenant__phone__icontains=search_query)
+            | Q(lease__unit__unit_number__icontains=search_query)
+            | Q(lease__unit__property__name__icontains=search_query)
+        )
+
+    base_queryset = VacationRequest.objects.all()
+    if user_company:
+        base_queryset = base_queryset.filter(lease__unit__property__company=user_company)
+
+    pending_count = base_queryset.filter(status=VacationRequest.Status.PENDING).count()
+    approved_count = base_queryset.filter(status=VacationRequest.Status.APPROVED).count()
+
+    context = {
+        "vacate_requests": vacate_requests,
+        "pending_count": pending_count,
+        "approved_count": approved_count,
+        "selected_status": status_filter,
+        "search_query": search_query,
+    }
+
+    return render(request, "management/vacation_requests.html", context)
+
+
+@management_access_required
+def process_vacation_request(request, pk):
+    """
+    Approves or rejects a vacation request.
+    When approved, terminates the active lease, frees the unit if no other
+    active lease exists, and marks the tenant as VACATED while keeping all
+    tenant, lease, invoice, and payment history intact in the database.
+    """
+    vacation_req = get_object_or_404(
+        VacationRequest.objects.select_related("tenant", "lease", "lease__unit"),
+        pk=pk,
+    )
+
+    if request.method == "POST":
+        action = request.POST.get("action")
+        admin_notes = request.POST.get("admin_notes", "").strip()
+        now = timezone.now()
+
+        with transaction.atomic():
+            vacation_req.admin_notes = admin_notes
+            vacation_req.reviewed_at = now
+
+            if action == "approve":
+                vacation_req.status = VacationRequest.Status.APPROVED
+                vacation_req.save()
+
+                tenant = vacation_req.tenant
+                lease = vacation_req.lease
+                unit = lease.unit if lease else tenant.unit
+
+                active_leases = Lease.objects.filter(
+                    tenant=tenant,
+                    status=Lease.Status.ACTIVE,
+                )
+                for active_lease in active_leases:
+                    active_lease.status = Lease.Status.TERMINATED
+                    if not active_lease.end_date or active_lease.end_date > vacation_req.vacate_date:
+                        active_lease.end_date = vacation_req.vacate_date
+                    active_lease.save(update_fields=["status", "end_date", "updated_at"])
+
+                if lease and lease.status != Lease.Status.TERMINATED:
+                    lease.status = Lease.Status.TERMINATED
+                    if not lease.end_date or lease.end_date > vacation_req.vacate_date:
+                        lease.end_date = vacation_req.vacate_date
+                    lease.save(update_fields=["status", "end_date", "updated_at"])
+
+                if unit is not None:
+                    has_other_active = Lease.objects.filter(
+                        unit=unit,
+                        status=Lease.Status.ACTIVE,
+                    ).exists()
+                    if not has_other_active:
+                        unit.status = Unit.Status.VACANT
+                        unit.save(update_fields=["status"])
+
+                tenant.unit = None
+                tenant.occupancy_status = Tenant.OccupancyStatus.VACATED
+                tenant.vacated_at = now
+                tenant.save(
+                    update_fields=["unit", "occupancy_status", "vacated_at", "updated_at"]
+                )
+
+                messages.success(
+                    request,
+                    f"Vacation request for {tenant} approved. Lease terminated, unit is VACANT, and tenant record is archived for retrieval.",
+                )
+
+            elif action == "reject":
+                vacation_req.status = VacationRequest.Status.REJECTED
+                vacation_req.save()
+                messages.info(request, f"Vacation request for {vacation_req.tenant} rejected.")
+
+    return redirect("management_vacation_requests")
+
+
+@management_access_required
+def property_analysis_list_view(request):
+    properties = (
+        get_accessible_properties(request)
+        .annotate(
+            unit_count=Count("units"),
+            occupied_unit_count=Count(
+                "units",
+                filter=Q(units__leases__status=Lease.Status.ACTIVE),
+                distinct=True,
+            ),
+        )
+        .order_by("name")
+    )
+
+    for property_obj in properties:
+        total_units = property_obj.unit_count or 0
+        occupied_units = property_obj.occupied_unit_count or 0
+
+        if total_units > 0:
+            property_obj.occupancy_rate = round(
+                (occupied_units / total_units) * 100,
+                2,
+            )
+        else:
+            property_obj.occupancy_rate = 0
+
+    context = {
+        "properties": properties,
+    }
+
+    return render(
+        request,
+        "management/property_analysis_list.html",
+        context,
+    )
+
+
+@management_access_required
+def management_send_reminder(request, tenant_id):
+    return send_arrears_reminder_view(request, tenant_id)
+
+
+# =========================================================
+# PAYMENTS
+# =========================================================
+
+
+@management_access_required
+def management_payments(request):
+    """
+    List and filter payments for properties accessible to management.
+    """
+    properties = get_accessible_properties(request)
+
+    payments = (
+        Payment.objects.filter(
+            invoice__lease__unit__property__in=properties
+        )
+        .select_related(
+            "invoice",
+            "invoice__lease",
+            "invoice__lease__tenant",
+            "invoice__lease__tenant__user",
+            "invoice__lease__unit",
+            "invoice__lease__unit__property",
+        )
+        .order_by("-payment_date")
+    )
+
+    status_filter = request.GET.get("status", "ALL")
+    search_query = request.GET.get("search", "").strip()
+
+    if status_filter != "ALL":
+        payments = payments.filter(status=status_filter)
+
+    if search_query:
+        payments = payments.filter(
+            Q(reference_number__icontains=search_query)
+            | Q(invoice__invoice_number__icontains=search_query)
+            | Q(invoice__lease__tenant__user__username__icontains=search_query)
+            | Q(invoice__lease__tenant__user__first_name__icontains=search_query)
+            | Q(invoice__lease__tenant__user__last_name__icontains=search_query)
+        )
+
+    total_received = (
+        payments.filter(status=Payment.Status.COMPLETED).aggregate(total=Sum("amount"))["total"]
+        or Decimal("0.00")
+    )
+
+    context = {
+        "payments": payments,
+        "selected_status": status_filter,
+        "search_query": search_query,
+        "total_received": total_received,
+    }
+    return render(request, "management/payments.html", context)
+
+
+# =========================================================
+# OPERATIONS / MAINTENANCE
+# =========================================================
+
+def _parse_billing_month(raw_value):
+    """Normalize any YYYY-MM or YYYY-MM-DD input to the 1st of that month."""
+    today = timezone.localdate()
+    default_month = date(today.year, today.month, 1)
+    if not raw_value:
+        return default_month
+
+    cleaned = raw_value.strip()
+    for fmt in ("%Y-%m-%d", "%Y-%m"):
+        try:
+            parsed = datetime.strptime(cleaned, fmt).date()
+            return date(parsed.year, parsed.month, 1)
+        except ValueError:
+            continue
+    return default_month
+
+
+@management_access_required
+def property_water_readings_view(request, pk):
+    """
+    Bulk water meter reading sheet for a property.
+    Loads active leases, pre-fills previous_reading from the latest prior WATER invoice,
+    and creates WATER RentInvoices in one atomic batch.
+    """
+    accessible_properties = get_accessible_properties(request)
+    property_obj = get_object_or_404(accessible_properties, pk=pk)
+
+    water_mode = str(getattr(property_obj, "water_billing_mode", "") or "").upper()
+    rate_per_unit = Decimal(str(getattr(property_obj, "water_rate_per_unit", None) or "0.00"))
+
+    if water_mode == "INCLUDED_IN_RENT":
+        messages.warning(
+            request,
+            f"{property_obj.name} is set to 'Included in Rent'. Separate water meter invoices are not generated for this property.",
+        )
+        return redirect("property-detail", pk=property_obj.pk)
+
+    today = timezone.localdate()
+    raw_month = request.POST.get("billing_month") or request.GET.get("billing_month")
+    billing_month = _parse_billing_month(raw_month)
+
+    raw_due_date = (request.POST.get("due_date") or request.GET.get("due_date") or "").strip()
+    if raw_due_date:
+        try:
+            due_date = datetime.strptime(raw_due_date, "%Y-%m-%d").date()
+        except ValueError:
+            due_date = date(billing_month.year, billing_month.month, min(5, 28))
+    else:
+        due_date = date(billing_month.year, billing_month.month, min(5, 28))
+
+    active_leases = (
+        Lease.objects.filter(
+            unit__property=property_obj,
+            status=Lease.Status.ACTIVE,
+        )
+        .select_related("unit", "tenant", "tenant__user")
+        .order_by("unit__unit_number", "id")
+    )
+
+    # Map lease_id -> last recorded current_reading from prior WATER invoices
+    prior_water_invoices = (
+        RentInvoice.objects.filter(
+            lease__in=active_leases,
+            charge_type=RentInvoice.ChargeType.WATER,
+            current_reading__isnull=False,
+        )
+        .order_by("lease_id", "-billing_month", "-id")
+    )
+    last_reading_by_lease = {}
+    for inv in prior_water_invoices:
+        if inv.lease_id not in last_reading_by_lease:
+            last_reading_by_lease[inv.lease_id] = Decimal(str(inv.current_reading))
+
+    # Map lease_id -> existing WATER invoice for this billing_month
+    existing_month_invoices = {
+        inv.lease_id: inv
+        for inv in RentInvoice.objects.filter(
+            lease__in=active_leases,
+            charge_type=RentInvoice.ChargeType.WATER,
+            billing_month=billing_month,
+        )
+    }
+
+    submitted_currents = {}
+    validation_errors = []
+
+    if request.method == "POST":
+        created_count = 0
+        skipped_count = 0
+        initial_status = (
+            RentInvoice.Status.OVERDUE
+            if due_date < today
+            else RentInvoice.Status.UNPAID
+        )
+
+        rows_to_create = []
+
+        for lease in active_leases:
+            prev_default = last_reading_by_lease.get(lease.id, Decimal("0.00"))
+            raw_prev = (request.POST.get(f"prev_{lease.id}") or "").strip()
+            raw_curr = (request.POST.get(f"curr_{lease.id}") or "").strip()
+
+            if raw_curr:
+                submitted_currents[lease.id] = raw_curr
+
+            # Skip blank rows cleanly
+            if raw_curr == "":
+                skipped_count += 1
+                continue
+
+            if lease.id in existing_month_invoices:
+                skipped_count += 1
+                continue
+
+            try:
+                prev_val = Decimal(raw_prev) if raw_prev != "" else prev_default
+                curr_val = Decimal(raw_curr)
+            except InvalidOperation:
+                validation_errors.append(
+                    f"Unit {lease.unit.unit_number}: invalid number format entered."
+                )
+                continue
+
+            if prev_val < Decimal("0.00") or curr_val < Decimal("0.00"):
+                validation_errors.append(
+                    f"Unit {lease.unit.unit_number}: meter readings cannot be negative."
+                )
+                continue
+
+            if curr_val < prev_val:
+                validation_errors.append(
+                    f"Unit {lease.unit.unit_number}: current reading ({curr_val}) cannot be less than previous reading ({prev_val})."
+                )
+                continue
+
+            units_consumed = (curr_val - prev_val).quantize(Decimal("0.01"))
+            amount_due = (units_consumed * rate_per_unit).quantize(Decimal("0.01"))
+            invoice_number = (
+                f"WTR-{lease.unit.unit_number}-{billing_month.strftime('%Y%m')}-{lease.id}"
+            )
+
+            rows_to_create.append({
+                "lease": lease,
+                "previous_reading": prev_val,
+                "current_reading": curr_val,
+                "units_consumed": units_consumed,
+                "amount_due": amount_due,
+                "invoice_number": invoice_number,
+            })
+
+        if validation_errors:
+            for err in validation_errors:
+                messages.error(request, err)
+        else:
+            with transaction.atomic():
+                for item in rows_to_create:
+                    try:
+                        RentInvoice.objects.create(
+                            lease=item["lease"],
+                            billing_month=billing_month,
+                            charge_type=RentInvoice.ChargeType.WATER,
+                            invoice_number=item["invoice_number"],
+                            previous_reading=item["previous_reading"],
+                            current_reading=item["current_reading"],
+                            units_consumed=item["units_consumed"],
+                            due_date=due_date,
+                            amount_due=item["amount_due"],
+                            amount_paid=Decimal("0.00"),
+                            status=initial_status,
+                        )
+                        created_count += 1
+                    except IntegrityError:
+                        skipped_count += 1
+
+            messages.success(
+                request,
+                f"Water readings saved for {property_obj.name} ({billing_month.strftime('%b %Y')}): "
+                f"{created_count} water invoice(s) created, {skipped_count} skipped.",
+            )
+            return redirect(
+                f"{request.path}?billing_month={billing_month.strftime('%Y-%m-%d')}&due_date={due_date.strftime('%Y-%m-%d')}"
+            )
+
+    reading_rows = []
+    for lease in active_leases:
+        prev_val = last_reading_by_lease.get(lease.id, Decimal("0.00"))
+        existing_inv = existing_month_invoices.get(lease.id)
+        tenant_name = (
+            lease.tenant.user.get_full_name()
+            or lease.tenant.user.username
+            if lease.tenant and getattr(lease.tenant, "user", None)
+            else str(lease.tenant or "—")
+        )
+        reading_rows.append({
+            "lease": lease,
+            "unit_number": lease.unit.unit_number,
+            "tenant_name": tenant_name,
+            "previous_reading": prev_val,
+            "submitted_current": submitted_currents.get(lease.id, ""),
+            "existing_invoice": existing_inv,
+        })
+
+    context = {
+        "property": property_obj,
+        "rate_per_unit": rate_per_unit,
+        "billing_month_value": billing_month.strftime("%Y-%m-%d"),
+        "billing_month_label": billing_month.strftime("%B %Y"),
+        "due_date_value": due_date.strftime("%Y-%m-%d"),
+        "reading_rows": reading_rows,
+        "active_nav": "properties",
+    }
+    return render(request, "management/property_water_readings.html", context)
+
+@management_access_required
+def management_maintenance_list(request):
+    status_filter = request.GET.get("status", "").strip().upper()
+    category_filter = request.GET.get("category", "").strip().upper()
+
+    requests_qs = (
+        MaintenanceRequest.objects.select_related("tenant", "unit", "unit__property")
+        .order_by("-reported_at")
+    )
+
+    if status_filter:
+        requests_qs = requests_qs.filter(status=status_filter)
+    if category_filter:
+        requests_qs = requests_qs.filter(category=category_filter)
+
+    context = {
+        "maintenance_requests": requests_qs,
+        "selected_status": status_filter,
+        "selected_category": category_filter,
+        "status_choices": (
+            MaintenanceRequest.Status.choices
+            if hasattr(MaintenanceRequest, "Status")
+            else []
+        ),
+        "category_choices": (
+            MaintenanceRequest.Category.choices
+            if hasattr(MaintenanceRequest, "Category")
+            else []
+        ),
+    }
+    return render(request, "management/maintenance.html", context)
+
+
+@management_access_required
+def management_update_maintenance_status(request, pk):
+    if request.method == "POST":
+        req = get_object_or_404(MaintenanceRequest, pk=pk)
+        new_status = request.POST.get("status", "").strip().upper()
+
+        valid_statuses = {choice[0] for choice in MaintenanceRequest.Status.choices}
+        if new_status in valid_statuses:
+            req.status = new_status
+            req.save()
+            messages.success(
+                request,
+                f"Maintenance request #{req.id} updated to {req.get_status_display()}.",
+            )
+        else:
+            messages.error(request, "Invalid status selected.")
+
+    return redirect("management-maintenance")
+
+
+@management_access_required
+def management_maintenance_detail(request, pk):
+    """
+    View details for a specific maintenance request and update its status.
+    """
+    properties = get_accessible_properties(request)
+    maintenance_request = get_object_or_404(
+        MaintenanceRequest.objects.select_related(
+            "unit",
+            "unit__property",
+            "tenant",
+            "tenant__user",
+        ),
+        pk=pk,
+        unit__property__in=properties,
+    )
+
+    if request.method == "POST":
+        new_status = request.POST.get("status")
+        if new_status in dict(
+            MaintenanceRequest.Status.choices
+            if hasattr(MaintenanceRequest, "Status")
+            else []
+        ):
+            maintenance_request.status = new_status
+            maintenance_request.save()
+            messages.success(
+                request,
+                f"Maintenance request status updated to {maintenance_request.get_status_display()}.",
+            )
+            return redirect("management-maintenance-detail", pk=pk)
+
+    context = {
+        "request_item": maintenance_request,
+    }
+    return render(request, "management/maintenance_detail.html", context)
+
+
+# =========================================================
+# EXPENSES
+# =========================================================
+
+
+@management_access_required
+def management_expense_create(request, property_id=None):
+    """
+    Record a property expense funded from Rent Revenue (OPERATING_RENT) by default,
+    or deducted from a vacating tenant's Security Deposit (DEPOSIT) for TENANT_DAMAGE
+    when the related lease is not ACTIVE.
+    """
+    properties = get_accessible_properties(request).order_by("name")
+
+    if property_id:
+        property_obj = get_object_or_404(properties, pk=property_id)
+    else:
+        property_obj = properties.first()
+
+    active_property = property_obj
+
+    if request.method == "POST":
+        target_property_id = (request.POST.get("property") or property_id or "").strip()
+        selected_property = (
+            get_object_or_404(properties, pk=int(target_property_id))
+            if str(target_property_id).isdigit()
+            else property_obj
+        )
+        active_property = selected_property
+
+        title = (request.POST.get("title") or "").strip()
+        raw_amount = (request.POST.get("amount") or "").strip()
+        category = (request.POST.get("category") or Expense.Category.OTHER).strip().upper()
+        funding_source_input = (request.POST.get("funding_source") or "").strip().upper()
+        status_input = (request.POST.get("status") or Expense.Status.PAID).strip().upper()
+        expense_date = (request.POST.get("expense_date") or "").strip() or timezone.localdate()
+        description = (request.POST.get("description") or "").strip()
+        vendor = (request.POST.get("vendor") or "").strip()
+        reference_number = (request.POST.get("reference_number") or "").strip()
+        notes = (request.POST.get("notes") or "").strip()
+
+        unit_id_raw = (request.POST.get("unit") or "").strip()
+        lease_id_raw = (request.POST.get("related_lease") or "").strip()
+
+        if selected_property is None:
+            messages.error(request, "No accessible property found for this expense.")
+            return redirect("management-expenses")
+
+        try:
+            amount_val = Decimal(raw_amount)
+        except Exception:
+            messages.error(request, "Please enter a valid expense amount.")
+            amount_val = None
+
+        unit_obj = None
+        if unit_id_raw.isdigit():
+            unit_obj = Unit.objects.filter(
+                pk=int(unit_id_raw),
+                property=selected_property,
+            ).first()
+
+        lease_obj = None
+        if lease_id_raw.isdigit():
+            lease_obj = Lease.objects.filter(
+                pk=int(lease_id_raw),
+                unit__property=selected_property,
+            ).first()
+
+        valid_categories = {choice[0] for choice in Expense.Category.choices}
+        if category not in valid_categories:
+            category = Expense.Category.OTHER
+
+        valid_funding = {choice[0] for choice in Expense.FundingSource.choices}
+        valid_statuses = {choice[0] for choice in Expense.Status.choices}
+        if status_input not in valid_statuses:
+            status_input = Expense.Status.PAID
+
+        if amount_val is not None:
+            try:
+                resolved_funding = (
+                    funding_source_input
+                    if funding_source_input in valid_funding
+                    else (
+                        Expense.FundingSource.DEPOSIT
+                        if category == Expense.Category.TENANT_DAMAGE
+                        else Expense.FundingSource.OPERATING_RENT
+                    )
+                )
+                expense = Expense(
+                    property=selected_property,
+                    unit=unit_obj,
+                    related_lease=lease_obj,
+                    title=title,
+                    amount=amount_val,
+                    category=category,
+                    funding_source=resolved_funding,
+                    expense_date=expense_date,
+                    status=status_input,
+                    vendor=vendor,
+                    reference_number=reference_number,
+                    description=description,
+                    notes=notes,
+                    created_by=request.user,
+                )
+                expense.save()
+
+                funding_label = expense.get_funding_source_display()
+                messages.success(
+                    request,
+                    f"Expense of KSh {expense.amount:,.2f} logged for {selected_property.name} ({funding_label}).",
+                )
+                return redirect("property-analysis-detail", pk=selected_property.id)
+
+            except ValidationError as exc:
+                error_msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+                messages.error(request, error_msg)
+            except Exception as exc:
+                messages.error(request, f"Could not save expense: {exc}")
+
+    units_qs = (
+        Unit.objects.filter(property=active_property).order_by("unit_number")
+        if active_property
+        else Unit.objects.none()
+    )
+    leases_qs = (
+        Lease.objects.filter(unit__property=active_property)
+        .select_related("tenant__user", "unit")
+        .order_by("-start_date", "-id")
+        if active_property
+        else Lease.objects.none()
+    )
+
+    context = {
+        "properties": properties,
+        "selected_property": active_property,
+        "units": units_qs,
+        "leases": leases_qs,
+        "category_choices": Expense.Category.choices,
+        "funding_choices": Expense.FundingSource.choices,
+        "status_choices": Expense.Status.choices,
+        "active_nav": "expenses",
+    }
+    return render(request, "management/expense_form.html", context)
+
+
+@management_access_required
+def management_expenses(request, property_id=None):
+    """
+    List and filter property expenses across properties accessible to management.
+    """
+    properties = get_accessible_properties(request)
+
+    expenses = (
+        Expense.objects.filter(property__in=properties)
+        .select_related("property", "unit", "related_lease__tenant__user", "created_by")
+        .order_by("-expense_date", "-created_at")
+    )
+
+    category_filter = request.GET.get("category", "ALL")
+    funding_filter = request.GET.get("funding_source", "ALL").strip().upper()
+    selected_property = request.GET.get("property", "")
+    search_query = request.GET.get("search", "").strip()
+
+    if category_filter != "ALL":
+        expenses = expenses.filter(category=category_filter)
+
+    if funding_filter in {choice[0] for choice in Expense.FundingSource.choices}:
+        expenses = expenses.filter(funding_source=funding_filter)
+
+    if selected_property:
+        expenses = expenses.filter(property_id=selected_property)
+
+    if search_query:
+        expenses = expenses.filter(
+            Q(title__icontains=search_query)
+            | Q(description__icontains=search_query)
+            | Q(vendor__icontains=search_query)
+            | Q(property__name__icontains=search_query)
+        )
+
+    total_expense_amount = (
+        expenses.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    )
+    operating_expense_amount = (
+        expenses.filter(funding_source=Expense.FundingSource.OPERATING_RENT).aggregate(
+            total=Sum("amount")
+        )["total"]
+        or Decimal("0.00")
+    )
+    deposit_deduction_amount = (
+        expenses.filter(funding_source=Expense.FundingSource.DEPOSIT).aggregate(
+            total=Sum("amount")
+        )["total"]
+        or Decimal("0.00")
+    )
+
+    context = {
+        "expenses": expenses,
+        "properties": properties,
+        "category_choices": Expense.Category.choices,
+        "funding_choices": Expense.FundingSource.choices,
+        "selected_category": category_filter,
+        "selected_funding_source": funding_filter,
+        "selected_property": selected_property,
+        "search_query": search_query,
+        "total_expense_amount": total_expense_amount,
+        "operating_expense_amount": operating_expense_amount,
+        "deposit_deduction_amount": deposit_deduction_amount,
+    }
+
+    return render(request, "management/expense_list.html", context)
+
+
+# =========================================================
+# LEASES
+# =========================================================
+
+
+@management_access_required
+def management_leases(request):
+    properties = get_accessible_properties(request)
+    leases = (
+        Lease.objects.filter(unit__property__in=properties)
+        .select_related(
+            "tenant",
+            "tenant__user",
+            "unit",
+            "unit__property",
+        )
+        .order_by("-created_at")
+    )
+
+    return render(
+        request,
+        "management/leases.html",
+        {"leases": leases},
+    )
+
+
+# =========================================================
+# INVOICES & FINANCIAL OVERSIGHT
+# =========================================================
+
+
+@management_access_required
+def property_financial_analysis_view(request, property_id):
+    properties = get_accessible_properties(request)
+    property_obj = get_object_or_404(properties, pk=property_id)
+
+    start_date = request.GET.get("start_date")
+    end_date = request.GET.get("end_date")
+    today = timezone.localdate()
+
+    completed_status = getattr(Payment, "Status", None)
+    completed_val = completed_status.COMPLETED if completed_status else "COMPLETED"
+
+    base_payments = Payment.objects.filter(
+        invoice__lease__unit__property=property_obj,
+        status=completed_val,
+    )
+    base_expenses = Expense.objects.filter(property=property_obj)
+
+    invoices = RentInvoice.objects.filter(lease__unit__property=property_obj)
+    payments = base_payments
+    expenses = base_expenses
+    leases = Lease.objects.filter(unit__property=property_obj)
+
+    if start_date:
+        invoices = invoices.filter(due_date__gte=start_date)
+        payments = payments.filter(payment_date__date__gte=start_date)
+        expenses = expenses.filter(expense_date__gte=start_date)
+
+    if end_date:
+        invoices = invoices.filter(due_date__lte=end_date)
+        payments = payments.filter(payment_date__date__lte=end_date)
+        expenses = expenses.filter(expense_date__lte=end_date)
+
+    total_expected = invoices.aggregate(total=Sum("amount_due"))["total"] or Decimal("0.00")
+    total_collected = payments.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+    total_expenses = expenses.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+
+    balance_expr = ExpressionWrapper(
+        F("amount_due") - Coalesce(F("amount_paid"), Decimal("0.00")),
+        output_field=DecimalField(),
+    )
+
+    outstanding_balance = (
+        RentInvoice.objects.filter(lease__unit__property=property_obj)
+        .annotate(calculated_balance=balance_expr)
+        .filter(calculated_balance__gt=0)
+        .aggregate(total=Sum("calculated_balance"))["total"]
+        or Decimal("0.00")
+    )
+
+    total_pending = (
+        invoices.filter(status__in=[RentInvoice.Status.UNPAID, RentInvoice.Status.PARTIAL])
+        .annotate(calculated_balance=balance_expr)
+        .filter(calculated_balance__gt=0)
+        .aggregate(total=Sum("calculated_balance"))["total"]
+        or Decimal("0.00")
+    )
+
+    total_overdue = (
+        invoices.filter(
+            Q(status=RentInvoice.Status.OVERDUE)
+            | Q(
+                due_date__lt=today,
+                status__in=[RentInvoice.Status.UNPAID, RentInvoice.Status.PARTIAL],
+            )
+        )
+        .annotate(calculated_balance=balance_expr)
+        .filter(calculated_balance__gt=0)
+        .aggregate(total=Sum("calculated_balance"))["total"]
+        or Decimal("0.00")
+    )
+
+    pending_invoices_qs = (
+        invoices.filter(
+            status__in=[
+                RentInvoice.Status.UNPAID,
+                RentInvoice.Status.PARTIAL,
+                RentInvoice.Status.OVERDUE,
+            ]
+        )
+        .annotate(calculated_balance=balance_expr)
+        .filter(calculated_balance__gt=0)
+        .select_related("lease__tenant", "lease__unit")
+        .order_by("due_date")[:10]
+    )
+
+    pending_invoices = [
+        {
+            "tenant_name": (
+                inv.lease.tenant.get_full_name()
+                if hasattr(inv.lease.tenant, "get_full_name")
+                else str(inv.lease.tenant)
+            ),
+            "unit_number": inv.lease.unit.unit_number,
+            "charge_type_label": inv.get_charge_type_display(),
+            "due_date": inv.due_date,
+            "amount_due": inv.calculated_balance,
+            "is_overdue": inv.due_date < today or inv.status == RentInvoice.Status.OVERDUE,
+        }
+        for inv in pending_invoices_qs
+    ]
+
+    net_income = total_collected - total_expenses
+    expense_ratio = (
+        (total_expenses / total_collected * Decimal("100"))
+        if total_collected > Decimal("0.00")
+        else Decimal("0.00")
+    )
+    collection_rate = (
+        min((total_collected / total_expected * Decimal("100")), Decimal("100.00"))
+        if total_expected > Decimal("0.00")
+        else Decimal("0.00")
+    )
+    net_profit_margin = (
+        (net_income / total_collected * Decimal("100"))
+        if total_collected > Decimal("0.00")
+        else Decimal("0.00")
+    )
+
+    total_units = property_obj.units.count()
+    occupied_units = (
+        leases.filter(status=Lease.Status.ACTIVE).values("unit_id").distinct().count()
+    )
+    vacant_units = max(total_units - occupied_units, 0)
+    occupancy_rate = (
+        (Decimal(occupied_units) / Decimal(total_units) * Decimal("100"))
+        if total_units > 0
+        else Decimal("0.00")
+    )
+
+    expense_categories = (
+        expenses.values("category").annotate(total=Sum("amount")).order_by("-total")
+    )
+    category_label_map = dict(Expense.Category.choices)
+    expense_category_labels = [
+        category_label_map.get(item["category"], str(item["category"]).replace("_", " ").title())
+        for item in expense_categories
+    ]
+    expense_category_data = [float(item["total"]) for item in expense_categories]
+
+    payment_methods = (
+        payments.values("method").annotate(total=Sum("amount")).order_by("-total")
+    )
+    payment_method_labels = [item["method"] for item in payment_methods]
+    payment_method_values = [float(item["total"]) for item in payment_methods]
+
+    current_month = today.replace(day=1)
+    months = []
+
+    for _ in range(12):
+        months.append(current_month)
+        if current_month.month == 1:
+            current_month = current_month.replace(year=current_month.year - 1, month=12)
+        else:
+            current_month = current_month.replace(month=current_month.month - 1)
+
+    months.reverse()
+    monthly_labels, monthly_revenue, monthly_expenses, monthly_profit = [], [], [], []
+
+    for month in months:
+        revenue = (
+            base_payments.filter(
+                payment_date__year=month.year,
+                payment_date__month=month.month,
+            ).aggregate(total=Sum("amount"))["total"]
+            or Decimal("0.00")
+        )
+        m_expenses = (
+            base_expenses.filter(
+                expense_date__year=month.year,
+                expense_date__month=month.month,
+            ).aggregate(total=Sum("amount"))["total"]
+            or Decimal("0.00")
+        )
+        profit = revenue - m_expenses
+
+        monthly_labels.append(month.strftime("%b %Y"))
+        monthly_revenue.append(float(revenue))
+        monthly_expenses.append(float(m_expenses))
+        monthly_profit.append(float(profit))
+
+    recent_expenses = expenses.select_related("created_by").order_by(
+        "-expense_date", "-created_at"
+    )[:10]
+
+    context = {
+        "property": property_obj,
+        "start_date": start_date,
+        "end_date": end_date,
+        "total_expected": total_expected,
+        "total_collected": total_collected,
+        "outstanding_balance": outstanding_balance,
+        "total_pending": total_pending,
+        "total_overdue": total_overdue,
+        "overdue_amount": total_overdue,
+        "total_expenses": total_expenses,
+        "net_income": net_income,
+        "net_operating_income": net_income,
+        "noi": net_income,
+        "expense_ratio": round(expense_ratio, 2),
+        "profit_margin": round(net_profit_margin, 2),
+        "net_profit_margin": round(net_profit_margin, 2),
+        "collection_rate": round(collection_rate, 2),
+        "occupancy_rate": round(occupancy_rate, 2),
+        "total_units": total_units,
+        "occupied_units": occupied_units,
+        "vacant_units": vacant_units,
+        "chart_labels": json.dumps(monthly_labels),
+        "chart_income": json.dumps(monthly_revenue),
+        "chart_expenses": json.dumps(monthly_expenses),
+        "chart_net_income": json.dumps(monthly_profit),
+        "expense_category_labels": json.dumps(expense_category_labels),
+        "expense_category_data": json.dumps(expense_category_data),
+        "payment_method_labels": json.dumps(payment_method_labels),
+        "payment_method_values": json.dumps(payment_method_values),
+        "pending_invoices": pending_invoices,
+        "recent_expenses": recent_expenses,
+        "expenses": recent_expenses,
+    }
+
+    return render(request, "management/finacial_analysis.html", context)
+
+
+@management_access_required
+def send_tenant_receipt_view(request, payment_id):
+    """
+    Generates and emails/SMS a payment receipt to the tenant for a specific payment.
+    """
+    accessible_properties = get_accessible_properties(request)
+
+    payment = get_object_or_404(
+        Payment.objects.select_related(
+            "invoice",
+            "invoice__lease",
+            "invoice__lease__tenant",
+            "invoice__lease__unit",
+            "invoice__lease__unit__property",
+        ),
+        pk=payment_id,
+        invoice__lease__unit__property__in=accessible_properties,
+    )
+
+    tenant = payment.invoice.lease.tenant
+    unit = payment.invoice.lease.unit
+    property_obj = unit.property
+
+    tenant_email = getattr(tenant, "email", None)
+    if not tenant_email:
+        messages.error(
+            request,
+            f"Unable to send receipt: Tenant '{tenant.get_full_name() if hasattr(tenant, 'get_full_name') else tenant}' does not have an email address configured.",
+        )
+        return redirect("management-payment-detail", payment_id=payment.id)
+
+    try:
+        context = {
+            "payment": payment,
+            "invoice": payment.invoice,
+            "lease": payment.invoice.lease,
+            "tenant": tenant,
+            "unit": unit,
+            "property": property_obj,
+            "company_name": getattr(settings, "COMPANY_NAME", "Property Management"),
+            "sent_at": timezone.now(),
+        }
+
+        email_body = render_to_string("management/emails/tenant_receipt_email.html", context)
+
+        subject = (
+            f"Payment Receipt #{payment.receipt_number if hasattr(payment, 'receipt_number') else payment.id} "
+            f"- {property_obj.name} (Unit {unit.unit_number})"
+        )
+        sender_email = getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@propertymanager.com")
+
+        email = EmailMessage(
+            subject=subject,
+            body=email_body,
+            from_email=sender_email,
+            to=[tenant_email],
+        )
+        email.content_subtype = "html"
+
+        if WEASYPRINT_AVAILABLE:
+            pdf_html = render_to_string("management/pdf/tenant_receipt_pdf.html", context)
+            pdf_file = HTML(string=pdf_html).write_pdf()
+            email.attach(
+                filename=f"Receipt_{payment.id}_{unit.unit_number}.pdf",
+                content=pdf_file,
+                mimetype="application/pdf",
+            )
+
+        email.send(fail_silently=False)
+
+        messages.success(
+            request,
+            f"Receipt successfully sent to {tenant_email} for Unit {unit.unit_number}.",
+        )
+
+    except Exception as e:
+        messages.error(
+            request,
+            f"An error occurred while dispatching the receipt: {str(e)}",
+        )
+
+    return redirect("management-payment-detail", payment_id=payment.id)
+
+
+@management_access_required
+def invoice_list_view(request):
+    """
+    Lists invoices for properties accessible by the logged-in management user,
+    optionally filtered by ?property=<id> and ?charge_type=<type>.
+    """
+    accessible_properties = get_accessible_properties(request)
+    invoices = (
+        RentInvoice.objects.filter(lease__unit__property__in=accessible_properties)
+        .select_related("lease__tenant", "lease__unit", "lease__unit__property")
+        .order_by("-created_at")
+    )
+
+    selected_property = None
+    property_param = (request.GET.get("property") or "").strip()
+    if property_param:
+        try:
+            property_pk = int(property_param)
+            selected_property = get_object_or_404(accessible_properties, pk=property_pk)
+            invoices = invoices.filter(lease__unit__property=selected_property)
+        except (ValueError, TypeError):
+            selected_property = None
+
+    charge_type_param = (request.GET.get("charge_type") or "ALL").strip().upper()
+    valid_charge_types = {choice[0] for choice in RentInvoice.ChargeType.choices}
+    if charge_type_param in valid_charge_types:
+        invoices = invoices.filter(charge_type=charge_type_param)
+
+    context = {
+        "invoices": invoices,
+        "properties": accessible_properties,
+        "charge_type_choices": RentInvoice.ChargeType.choices,
+        "selected_charge_type": charge_type_param,
+        "property": selected_property,
+        "selected_property": selected_property,
+        "active_nav": "properties" if selected_property else "invoices",
+    }
+    return render(request, "management/invoice_list.html", context)
+
+
+@management_access_required
+def generate_single_invoice_view(request):
+    """
+    Allows management to manually generate an individual invoice (e.g. rent, water, service charge, other).
+    """
+    accessible_properties = get_accessible_properties(request)
+    property_param = (request.GET.get("property") or request.POST.get("property") or "").strip()
+
+    if request.method == "POST":
+        form = SingleInvoiceForm(request.POST, user_properties=accessible_properties)
+        if form.is_valid():
+            invoice = form.save(commit=False)
+            invoice.amount_paid = Decimal("0.00")
+            invoice.save()
+            messages.success(
+                request,
+                f"{invoice.get_charge_type_display()} invoice created for Unit {invoice.lease.unit.unit_number}.",
+            )
+            target_prop_id = property_param or str(invoice.lease.unit.property_id)
+            if property_param:
+                return redirect(f"{reverse('management-invoices-list')}?property={target_prop_id}")
+            return redirect("management-invoices-list")
+    else:
+        initial = {}
+        if property_param.isdigit():
+            initial["property"] = int(property_param)
+        form = SingleInvoiceForm(user_properties=accessible_properties, initial=initial)
+
+    return render(
+        request,
+        "management/invoice_create_single.html",
+        {
+            "form": form,
+            "selected_property_id": property_param,
+        },
+    )
+
+
+@management_access_required
+def generate_bulk_invoices_view(request):
+    accessible_properties = get_accessible_properties(request)
+    property_param = (request.GET.get("property") or request.POST.get("property") or "").strip()
+
+    if request.method == "POST":
+        form = BulkInvoiceGenerationForm(
+            request.POST,
+            user_properties=accessible_properties,
+        )
+
+        if form.is_valid():
+            property_obj = form.cleaned_data["property"]
+            billing_date = form.cleaned_data["billing_date"]
+            due_date = form.cleaned_data["due_date"]
+
+            try:
+                result = generate_monthly_invoices(
+                    billing_month=billing_date,
+                    property_obj=property_obj,
+                    due_date=due_date,
+                )
+
+                messages.success(
+                    request,
+                    (
+                        f"Invoice generation completed for {property_obj.name}. "
+                        f"{result['created']} invoice(s) created; "
+                        f"{result['skipped']} already existed."
+                    ),
+                )
+
+            except Exception as exc:
+                messages.error(
+                    request,
+                    f"Invoice generation failed: {exc}",
+                )
+
+            if property_param:
+                return redirect(f"{reverse('management-invoices-list')}?property={property_obj.pk}")
+            return redirect("management-invoices-list")
+
+    else:
+        initial = {}
+        if property_param.isdigit():
+            initial["property"] = int(property_param)
+        form = BulkInvoiceGenerationForm(
+            user_properties=accessible_properties,
+            initial=initial,
+        )
+
+    return render(
+        request,
+        "management/invoice_create_bulk.html",
+        {
+            "form": form,
+            "selected_property_id": property_param,
+        },
+    )
+
+
+@management_access_required
+def invoice_detail(request, pk):
+    properties = get_accessible_properties(request)
+    invoice = get_object_or_404(
+        RentInvoice.objects.select_related(
+            "lease__unit__property",
+            "lease__tenant__user",
+        ),
+        pk=pk,
+        lease__unit__property__in=properties,
+    )
+
+    property_param = (request.GET.get("property") or "").strip()
+    from_property = None
+    if property_param.isdigit():
+        from_property = properties.filter(pk=int(property_param)).first()
+    if from_property is None and request.GET.get("from_property") == "1":
+        from_property = invoice.lease.unit.property
+
+    payments = invoice.payments.all().order_by("-created_at")
+
+    context = {
+        "invoice": invoice,
+        "payments": payments,
+        "balance_remaining": invoice.balance,
+        "from_property": from_property,
+        "active_nav": "properties" if from_property else "invoices",
+    }
+    return render(request, "management/invoice_detail.html", context)
+
+import csv
+
+
+def _can_remit_kra_tax(user):
+    if not user or not user.is_authenticated:
+        return False
+    role = str(getattr(user, "role", "")).upper()
+    return bool(
+        user.is_superuser
+        or user.is_staff
+        or role in {"ADMIN", "COMPANY_ADMIN", "ACCOUNTANT"}
+    )
+
+
+@management_access_required
+def kra_mri_report_view(request):
+    """
+    Management-only KRA Monthly Rental Income (MRI) tax report.
+    Tracks 7.5% accruals on collected RENT payments separately from Expenses
+    and never exposes tax lines on tenant receipts.
+    """
+    properties = get_accessible_properties(request).order_by("name")
+    today = timezone.localdate()
+    period = _parse_billing_month(
+        request.POST.get("month") or request.GET.get("month")
+    )
+
+    selected_property_id = (
+        request.POST.get("property") or request.GET.get("property") or ""
+    ).strip()
+    status_filter = (request.GET.get("status") or "ALL").strip().upper()
+
+    scoped_properties = properties
+    selected_property = None
+    if selected_property_id.isdigit():
+        selected_property = properties.filter(pk=int(selected_property_id)).first()
+        if selected_property:
+            scoped_properties = properties.filter(pk=selected_property.pk)
+
+    if request.method == "POST":
+        action = (request.POST.get("action") or "").strip().lower()
+
+        if action == "sync":
+            for prop in scoped_properties:
+                sync_property_mri_obligation(prop, period)
+            messages.success(
+                request,
+                f"Synced KRA MRI accruals for {period.strftime('%B %Y')}.",
+            )
+        elif action == "mark_remitted":
+            if not _can_remit_kra_tax(request.user):
+                messages.error(
+                    request,
+                    "Only Admin, Company Admin, or Accountant roles can record KRA remittances.",
+                )
+            else:
+                obligation_id = (request.POST.get("obligation_id") or "").strip()
+                prn_number = (request.POST.get("prn_number") or "").strip()
+                notes = (request.POST.get("notes") or "").strip()
+
+                if obligation_id.isdigit():
+                    obligation = get_object_or_404(
+                        TaxObligation,
+                        pk=int(obligation_id),
+                        property__in=properties,
+                    )
+                    if not prn_number:
+                        messages.error(
+                            request,
+                            "Enter the iTax/eRITS Payment Registration Number (PRN) before marking as remitted.",
+                        )
+                    else:
+                        obligation.status = TaxObligation.Status.REMITTED
+                        obligation.prn_number = prn_number
+                        obligation.remitted_at = timezone.now()
+                        if notes:
+                            obligation.notes = notes
+                        obligation.save(
+                            update_fields=[
+                                "status",
+                                "prn_number",
+                                "remitted_at",
+                                "notes",
+                                "updated_at",
+                            ]
+                        )
+                        messages.success(
+                            request,
+                            f"Marked {obligation.property.name} ({period.strftime('%b %Y')}) as remitted (PRN: {prn_number}).",
+                        )
+
+        redirect_url = f"{reverse('management-kra-mri-report')}?month={period.strftime('%Y-%m')}"
+        if selected_property:
+            redirect_url += f"&property={selected_property.pk}"
+        return redirect(redirect_url)
+
+    # Ensure every accessible property in scope has an up-to-date row for the selected month
+    obligations_by_prop = {
+        ob.property_id: ob
+        for ob in TaxObligation.objects.filter(
+            property__in=scoped_properties,
+            period_month=period,
+        ).select_related("property")
+    }
+
+    rows = []
+    total_gross = Decimal("0.00")
+    total_tax = Decimal("0.00")
+    total_net = Decimal("0.00")
+    total_accrued_tax = Decimal("0.00")
+    total_remitted_tax = Decimal("0.00")
+
+    for prop in scoped_properties:
+        obligation = obligations_by_prop.get(prop.pk)
+        if obligation is None:
+            obligation = sync_property_mri_obligation(prop, period)
+
+        if obligation is None:
+            continue
+
+        if status_filter in {
+            TaxObligation.Status.ACCRUED,
+            TaxObligation.Status.REMITTED,
+        } and obligation.status != status_filter:
+            continue
+
+        gross = obligation.gross_rent_collected or Decimal("0.00")
+        tax_amt = obligation.tax_amount or Decimal("0.00")
+        net_amt = max(gross - tax_amt, Decimal("0.00"))
+        rate_pct = (
+            (Decimal(str(obligation.tax_rate or "0.0750")) * Decimal("100")).quantize(
+                Decimal("0.01")
+            )
+        )
+
+        total_gross += gross
+        total_tax += tax_amt
+        total_net += net_amt
+        if obligation.status == TaxObligation.Status.REMITTED:
+            total_remitted_tax += tax_amt
+        else:
+            total_accrued_tax += tax_amt
+
+        rows.append({
+            "obligation": obligation,
+            "property": prop,
+            "gross_rent": gross,
+            "tax_rate_pct": rate_pct,
+            "tax_amount": tax_amt,
+            "net_rent": net_amt,
+            "status": obligation.status,
+            "status_display": obligation.get_status_display(),
+            "prn_number": obligation.prn_number,
+            "remitted_at": obligation.remitted_at,
+        })
+
+    # Month-by-month history for the active property scope (and Excel Sheet 2)
+    history_obligations = (
+        TaxObligation.objects.filter(property__in=scoped_properties)
+        .select_related("property")
+        .order_by("-period_month")
+    )
+
+    history_buckets = {}
+    for ob in history_obligations:
+        m_period = ob.period_month
+        bucket = history_buckets.setdefault(
+            m_period,
+            {
+                "period": m_period,
+                "month_value": m_period.strftime("%Y-%m"),
+                "gross_rent": Decimal("0.00"),
+                "tax_amount": Decimal("0.00"),
+                "accrued_amount": Decimal("0.00"),
+                "remitted_amount": Decimal("0.00"),
+            },
+        )
+        ob_gross = ob.gross_rent_collected or Decimal("0.00")
+        ob_tax = ob.tax_amount or Decimal("0.00")
+
+        bucket["gross_rent"] += ob_gross
+        bucket["tax_amount"] += ob_tax
+        if ob.status == TaxObligation.Status.REMITTED:
+            bucket["remitted_amount"] += ob_tax
+        else:
+            bucket["accrued_amount"] += ob_tax
+
+    monthly_history = []
+    hist_total_gross = Decimal("0.00")
+    hist_total_tax = Decimal("0.00")
+    hist_total_pending = Decimal("0.00")
+    hist_total_remitted = Decimal("0.00")
+    hist_total_net = Decimal("0.00")
+
+    for m_period in sorted(history_buckets.keys(), reverse=True):
+        bucket = history_buckets[m_period]
+        m_gross = bucket["gross_rent"]
+        m_tax = bucket["tax_amount"]
+        m_accrued = bucket["accrued_amount"]
+        m_remitted = bucket["remitted_amount"]
+        m_net = max(m_gross - m_tax, Decimal("0.00"))
+
+        bucket["net_rent"] = m_net
+        bucket["status"] = (
+            "REMITTED"
+            if m_tax > 0 and m_accrued == 0
+            else ("ACCRUED" if m_accrued > 0 else "EMPTY")
+        )
+
+        hist_total_gross += m_gross
+        hist_total_tax += m_tax
+        hist_total_pending += m_accrued
+        hist_total_remitted += m_remitted
+        hist_total_net += m_net
+        monthly_history.append(bucket)
+
+    export_format = (request.GET.get("export") or "").strip().lower()
+    if export_format == "xlsx":
+        import io
+        import openpyxl
+        from openpyxl.styles import Alignment, Font, PatternFill
+
+        is_single_property = selected_property is not None
+        next_month_year = period.year + (1 if period.month == 12 else 0)
+        next_month = 1 if period.month == 12 else period.month + 1
+        filing_deadline = date(next_month_year, next_month, 20)
+        slug = (
+            "".join(
+                ch if ch.isalnum() else "_" for ch in selected_property.name.strip().lower()
+            ).strip("_")[:24]
+            if is_single_property
+            else "all_properties"
+        )
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "KRA MRI Report"
+
+        headers = ["Period"]
+        if not is_single_property:
+            headers.extend(["Property", "City"])
+        headers.extend([
+            "Gross Rent (KSh)",
+            "Rate (%)",
+            "MRI Due (KSh)",
+            "Net Rent (KSh)",
+            "Pending (KSh)",
+            "Remitted (KSh)",
+            "Status",
+            "PRN",
+            "Remitted At",
+            "Notes",
+        ])
+        col_count = len(headers)
+
+        ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=col_count)
+        ws["A1"] = "PROPERTYPRO — KRA MONTHLY RENTAL INCOME (MRI) REPORT"
+        ws["A1"].font = Font(bold=True, size=13, color="FFFFFF")
+        ws["A1"].fill = PatternFill("solid", fgColor="1E3A8A")
+        ws["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
+        ws.row_dimensions[1].height = 26
+
+        meta_rows = [
+            ("Scope", selected_property.name if is_single_property else "All Accessible Properties"),
+            ("Period", period.strftime("%B %Y")),
+            ("KRA Deadline", filing_deadline.strftime("%Y-%m-%d")),
+            ("Generated", timezone.localtime().strftime("%Y-%m-%d %H:%M EAT")),
+        ]
+        if is_single_property:
+            meta_rows.insert(1, ("Location", getattr(selected_property, "city", None) or "—"))
+            meta_rows.insert(2, ("Address", getattr(selected_property, "address", None) or "—"))
+
+        for idx, (label, val) in enumerate(meta_rows, start=2):
+            ws.cell(row=idx, column=1, value=label).font = Font(bold=True)
+            ws.cell(row=idx, column=2, value=val)
+
+        header_row = len(meta_rows) + 3
+        header_fill = PatternFill("solid", fgColor="E2E8F0")
+        for c_idx, h in enumerate(headers, start=1):
+            cell = ws.cell(row=header_row, column=c_idx, value=h)
+            cell.font = Font(bold=True)
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal="right" if "KSh" in h or "(%)" in h else "left")
+
+        numeric_start_col = 2 if is_single_property else 4
+        numeric_end_col = numeric_start_col + 5  # Gross, Rate, Due, Net, Pending, Remitted
+
+        curr_row = header_row + 1
+        for row in rows:
+            ob = row["obligation"]
+            is_remitted = row["status"] == TaxObligation.Status.REMITTED
+            pending_val = float(Decimal("0.00") if is_remitted else row["tax_amount"])
+            remitted_val = float(row["tax_amount"] if is_remitted else Decimal("0.00"))
+
+            vals = [period.strftime("%Y-%m")]
+            if not is_single_property:
+                vals.extend([row["property"].name, getattr(row["property"], "city", None) or ""])
+            vals.extend([
+                float(row["gross_rent"]),
+                float(row["tax_rate_pct"]),
+                float(row["tax_amount"]),
+                float(row["net_rent"]),
+                pending_val,
+                remitted_val,
+                row["status_display"],
+                row["prn_number"] or "",
+                row["remitted_at"].strftime("%Y-%m-%d %H:%M") if row["remitted_at"] else "",
+                ob.notes or "",
+            ])
+            for c_idx, v in enumerate(vals, start=1):
+                cell = ws.cell(row=curr_row, column=c_idx, value=v)
+                if numeric_start_col <= c_idx <= numeric_end_col:
+                    cell.number_format = "#,##0.00"
+            curr_row += 1
+
+        if rows:
+            total_vals = ["TOTAL"]
+            if not is_single_property:
+                total_vals.extend(["", ""])
+            total_vals.extend([
+                float(total_gross),
+                None,
+                float(total_tax),
+                float(total_net),
+                float(total_accrued_tax),
+                float(total_remitted_tax),
+                "",
+                "",
+                "",
+                "",
+            ])
+            total_fill = PatternFill("solid", fgColor="F1F5F9")
+            for c_idx, v in enumerate(total_vals, start=1):
+                cell = ws.cell(row=curr_row, column=c_idx, value=v)
+                cell.font = Font(bold=True)
+                cell.fill = total_fill
+                if isinstance(v, float):
+                    cell.number_format = "#,##0.00"
+
+        ws.freeze_panes = f"A{header_row + 1}"
+        for col in ws.columns:
+            col_letter = openpyxl.utils.get_column_letter(col[0].column)
+            max_len = max(
+                (len(str(c.value or "")) for c in col[header_row - 1 :]),
+                default=10,
+            )
+            ws.column_dimensions[col_letter].width = min(max(max_len + 3, 12), 36)
+
+        # Sheet 2: Monthly History
+        ws_hist = wb.create_sheet(title="Monthly History")
+        hist_headers = [
+            "Month",
+            "Gross Rent (KSh)",
+            "MRI Due (KSh)",
+            "Pending (KSh)",
+            "Remitted (KSh)",
+            "Net Rent (KSh)",
+            "Status",
+        ]
+        ws_hist.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(hist_headers))
+        ws_hist["A1"] = "PROPERTYPRO — KRA MRI MONTHLY HISTORY"
+        ws_hist["A1"].font = Font(bold=True, size=13, color="FFFFFF")
+        ws_hist["A1"].fill = PatternFill("solid", fgColor="1E3A8A")
+        ws_hist["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
+        ws_hist.row_dimensions[1].height = 26
+
+        ws_hist["A2"] = "Scope"
+        ws_hist["A2"].font = Font(bold=True)
+        ws_hist["B2"] = selected_property.name if is_single_property else "All Accessible Properties"
+
+        hist_header_row = 4
+        for c_idx, h in enumerate(hist_headers, start=1):
+            cell = ws_hist.cell(row=hist_header_row, column=c_idx, value=h)
+            cell.font = Font(bold=True)
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal="right" if "KSh" in h else "left")
+
+        h_row = hist_header_row + 1
+        for hitem in monthly_history:
+            status_label = (
+                "Remitted"
+                if hitem["status"] == "REMITTED"
+                else ("Accrued" if hitem["status"] == "ACCRUED" else "No Rent")
+            )
+            hvals = [
+                hitem["month_value"],
+                float(hitem["gross_rent"]),
+                float(hitem["tax_amount"]),
+                float(hitem["accrued_amount"]),
+                float(hitem["remitted_amount"]),
+                float(hitem["net_rent"]),
+                status_label,
+            ]
+            for c_idx, v in enumerate(hvals, start=1):
+                cell = ws_hist.cell(row=h_row, column=c_idx, value=v)
+                if 2 <= c_idx <= 6:
+                    cell.number_format = "#,##0.00"
+            h_row += 1
+
+        if monthly_history:
+            htotal_vals = [
+                "TOTAL",
+                float(hist_total_gross),
+                float(hist_total_tax),
+                float(hist_total_pending),
+                float(hist_total_remitted),
+                float(hist_total_net),
+                "",
+            ]
+            total_fill = PatternFill("solid", fgColor="F1F5F9")
+            for c_idx, v in enumerate(htotal_vals, start=1):
+                cell = ws_hist.cell(row=h_row, column=c_idx, value=v)
+                cell.font = Font(bold=True)
+                cell.fill = total_fill
+                if isinstance(v, float):
+                    cell.number_format = "#,##0.00"
+
+        ws_hist.freeze_panes = f"A{hist_header_row + 1}"
+        for col in ws_hist.columns:
+            col_letter = openpyxl.utils.get_column_letter(col[0].column)
+            max_len = max(
+                (len(str(c.value or "")) for c in col[hist_header_row - 1 :]),
+                default=10,
+            )
+            ws_hist.column_dimensions[col_letter].width = min(max(max_len + 3, 12), 32)
+
+        out = io.BytesIO()
+        wb.save(out)
+        out.seek(0)
+        response = HttpResponse(
+            out.getvalue(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = (
+            f'attachment; filename="kra_mri_{slug}_{period.strftime("%Y_%m")}.xlsx"'
+        )
+        return response
+
+    context = {
+        "properties": properties,
+        "selected_property": selected_property,
+        "selected_property_id": selected_property_id,
+        "selected_status": status_filter,
+        "period": period,
+        "month_value": period.strftime("%Y-%m"),
+        "rows": rows,
+        "monthly_history": monthly_history,
+        "total_gross": total_gross,
+        "total_tax": total_tax,
+        "total_net": total_net,
+        "total_accrued_tax": total_accrued_tax,
+        "total_remitted_tax": total_remitted_tax,
+        "can_remit_tax": _can_remit_kra_tax(request.user),
+        "today": today,
+        "active_nav": "reports",
+        "active_report": "kra-mri",
+    }
+    return render(request, "management/kra_mri_report.html", context)
+
+@management_access_required
+def tenant_statement_view(request):
+    """
+    Generates a chronological Tenant Account Statement (Invoices vs. Payments)
+    defaulting from the tenant's registration date up to today, with optional
+    custom date-range filtering and running balances.
+    """
+    properties = get_accessible_properties(request)
+    company = get_company(request)
+
+    tenants = _build_tenant_queryset(properties, company).order_by(
+        "user__first_name", "user__last_name", "user__username"
+    )
+
+    selected_property_id = (request.GET.get("property") or "").strip()
+    if selected_property_id.isdigit():
+        tenants = tenants.filter(
+            Q(leases__unit__property_id=int(selected_property_id))
+            | Q(unit__property_id=int(selected_property_id))
+        ).distinct()
+
+    tenant_id = (request.GET.get("tenant") or "").strip()
+    has_start_param = "start_date" in request.GET
+    has_end_param = "end_date" in request.GET
+    start_date_str = (request.GET.get("start_date") or "").strip()
+    end_date_str = (request.GET.get("end_date") or "").strip()
+
+    selected_tenant = None
+    if tenant_id.isdigit():
+        selected_tenant = tenants.filter(pk=int(tenant_id)).first()
+
+    ledger_entries = []
+    opening_balance = Decimal("0.00")
+    total_billed = Decimal("0.00")
+    total_paid = Decimal("0.00")
+    closing_balance = Decimal("0.00")
+    active_or_latest_lease = None
+    registered_date = None
+
+    if selected_tenant:
+        tenant_leases = Lease.objects.filter(
+            tenant=selected_tenant,
+            unit__property__in=properties,
+        ).select_related("unit", "unit__property").order_by("-start_date", "-id")
+
+        active_or_latest_lease = (
+            tenant_leases.filter(status=Lease.Status.ACTIVE).first()
+            or tenant_leases.first()
+        )
+
+        # Resolve earliest registration / onboarding date
+        candidate_dates = []
+        if getattr(selected_tenant, "created_at", None):
+            dt = selected_tenant.created_at
+            candidate_dates.append(dt.date() if hasattr(dt, "date") else dt)
+        if selected_tenant.user and getattr(selected_tenant.user, "date_joined", None):
+            dt = selected_tenant.user.date_joined
+            candidate_dates.append(dt.date() if hasattr(dt, "date") else dt)
+        earliest_lease = tenant_leases.order_by("start_date").first()
+        if earliest_lease and earliest_lease.start_date:
+            candidate_dates.append(earliest_lease.start_date)
+
+        registered_date = min(candidate_dates) if candidate_dates else timezone.localdate()
+
+        if not has_start_param:
+            start_date_str = registered_date.strftime("%Y-%m-%d")
+        if not has_end_param:
+            end_date_str = timezone.localdate().strftime("%Y-%m-%d")
+
+        start_date = None
+        end_date = None
+        if start_date_str:
+            try:
+                start_date = datetime.strptime(start_date_str, "%Y-%m-%d").date()
+            except ValueError:
+                start_date = registered_date
+                start_date_str = registered_date.strftime("%Y-%m-%d")
+        if end_date_str:
+            try:
+                end_date = datetime.strptime(end_date_str, "%Y-%m-%d").date()
+            except ValueError:
+                end_date = timezone.localdate()
+                end_date_str = end_date.strftime("%Y-%m-%d")
+
+        invoices_qs = RentInvoice.objects.filter(
+            lease__tenant=selected_tenant,
+            lease__unit__property__in=properties,
+        ).select_related("lease__unit", "lease__unit__property")
+
+        completed_val = (
+            Payment.Status.COMPLETED if hasattr(Payment, "Status") else "COMPLETED"
+        )
+        payments_qs = Payment.objects.filter(
+            invoice__lease__tenant=selected_tenant,
+            invoice__lease__unit__property__in=properties,
+            status=completed_val,
+        ).select_related("invoice", "invoice__lease__unit")
+
+        # Only compute a prior balance brought forward if start_date is after registration
+        if start_date and start_date > registered_date:
+            prior_invoices = invoices_qs.filter(
+                Q(billing_month__lt=start_date)
+                | Q(billing_month__isnull=True, created_at__date__lt=start_date)
+            )
+            prior_payments = payments_qs.filter(payment_date__date__lt=start_date)
+
+            prior_billed = prior_invoices.aggregate(total=Sum("amount_due"))["total"] or Decimal("0.00")
+            prior_paid = prior_payments.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+            opening_balance = prior_billed - prior_paid
+
+        if start_date:
+            invoices_qs = invoices_qs.filter(
+                Q(billing_month__gte=start_date)
+                | Q(billing_month__isnull=True, created_at__date__gte=start_date)
+            )
+            payments_qs = payments_qs.filter(payment_date__date__gte=start_date)
+
+        if end_date:
+            invoices_qs = invoices_qs.filter(
+                Q(billing_month__lte=end_date)
+                | Q(billing_month__isnull=True, created_at__date__lte=end_date)
+            )
+            payments_qs = payments_qs.filter(payment_date__date__lte=end_date)
+
+        raw_events = []
+
+        for inv in invoices_qs:
+            tx_date = inv.billing_month or (
+                inv.created_at.date() if inv.created_at else timezone.localdate()
+            )
+            unit_label = inv.lease.unit.unit_number if inv.lease and inv.lease.unit else "—"
+            month_label = inv.billing_month.strftime("%b %Y") if inv.billing_month else ""
+            charge_label = inv.get_charge_type_display() if hasattr(inv, "get_charge_type_display") else "Billing"
+            extra_meter = ""
+            if inv.is_water_invoice and inv.units_consumed is not None:
+                extra_meter = f" [{inv.units_consumed:g} units]"
+            raw_events.append({
+                "date": tx_date,
+                "sort_order": 0,
+                "id": inv.id,
+                "reference": getattr(inv, "invoice_number", None) or f"INV-{inv.id}",
+                "type": "Invoice",
+                "description": f"{charge_label} ({month_label}) — Unit {unit_label}{extra_meter}".strip(),
+                "debit": inv.amount_due or Decimal("0.00"),
+                "credit": Decimal("0.00"),
+            })
+
+        for pay in payments_qs:
+            tx_date = (
+                pay.payment_date.date()
+                if hasattr(pay.payment_date, "date")
+                else pay.payment_date
+            )
+            ref = (
+                getattr(pay, "reference_number", None)
+                or getattr(pay, "mpesa_receipt_number", None)
+                or f"PAY-{pay.id}"
+            )
+            inv_ref = getattr(pay.invoice, "invoice_number", None) or f"INV-{pay.invoice_id}"
+            method = getattr(pay, "method", "") or "Payment"
+            raw_events.append({
+                "date": tx_date,
+                "sort_order": 1,
+                "id": pay.id,
+                "reference": ref,
+                "type": "Payment",
+                "description": f"{method} Payment against {inv_ref}",
+                "debit": Decimal("0.00"),
+                "credit": pay.amount or Decimal("0.00"),
+            })
+
+        raw_events.sort(key=lambda item: (item["date"], item["sort_order"], item["id"]))
+
+        running = opening_balance
+        for event in raw_events:
+            running += event["debit"] - event["credit"]
+            total_billed += event["debit"]
+            total_paid += event["credit"]
+            event["running_balance"] = running
+            ledger_entries.append(event)
+
+        closing_balance = running
+
+    context = {
+        "properties": properties,
+        "tenants": tenants,
+        "selected_property_id": selected_property_id,
+        "selected_tenant": selected_tenant,
+        "active_or_latest_lease": active_or_latest_lease,
+        "registered_date": registered_date,
+        "start_date": start_date_str,
+        "end_date": end_date_str,
+        "opening_balance": opening_balance,
+        "ledger_entries": ledger_entries,
+        "total_billed": total_billed,
+        "total_paid": total_paid,
+        "closing_balance": closing_balance,
+        "active_nav": "reports",
+        "active_report": "tenant-statement",
+    }
+    return render(request, "management/reports/tenant_statement.html", context)
+
+
+@management_access_required
+def property_statement_view(request):
+    """
+    Generates a chronological Property Financial Statement (Collections vs. Expenses)
+    with opening balance, running net cash flow balance, billing summary, and date-range filtering.
+    """
+    properties = get_accessible_properties(request).order_by("name")
+
+    property_id = (request.GET.get("property") or "").strip()
+    has_start_param = "start_date" in request.GET
+    has_end_param = "end_date" in request.GET
+    start_date_str = (request.GET.get("start_date") or "").strip()
+    end_date_str = (request.GET.get("end_date") or "").strip()
+
+    selected_property = None
+    if property_id.isdigit():
+        selected_property = properties.filter(pk=int(property_id)).first()
+
+    ledger_entries = []
+    opening_balance = Decimal("0.00")
+    total_collections = Decimal("0.00")
+    total_expenses = Decimal("0.00")
+    net_cash_flow = Decimal("0.00")
+    closing_balance = Decimal("0.00")
+    total_invoiced = Decimal("0.00")
+    period_uncollected = Decimal("0.00")
+    property_start_date = None
+    unit_summary = {
+        "total": 0,
+        "occupied": 0,
+        "vacant": 0,
+    }
+
+    if selected_property:
+        today = timezone.localdate()
+
+        completed_val = (
+            Payment.Status.COMPLETED if hasattr(Payment, "Status") else "COMPLETED"
+        )
+        base_payments = Payment.objects.filter(
+            invoice__lease__unit__property=selected_property,
+            status=completed_val,
+        ).select_related(
+            "invoice",
+            "invoice__lease__unit",
+            "invoice__lease__tenant__user",
+        )
+        base_expenses = Expense.objects.filter(
+            property=selected_property
+        ).select_related("created_by")
+        base_invoices = RentInvoice.objects.filter(
+            lease__unit__property=selected_property
+        )
+
+        # Determine earliest property date (created_at, earliest lease, payment, or expense)
+        candidate_dates = []
+        if getattr(selected_property, "created_at", None):
+            dt = selected_property.created_at
+            candidate_dates.append(dt.date() if hasattr(dt, "date") else dt)
+
+        earliest_lease = (
+            Lease.objects.filter(unit__property=selected_property)
+            .order_by("start_date")
+            .first()
+        )
+        if earliest_lease and earliest_lease.start_date:
+            candidate_dates.append(earliest_lease.start_date)
+
+        earliest_payment = base_payments.order_by("payment_date").first()
+        if earliest_payment and earliest_payment.payment_date:
+            dt = earliest_payment.payment_date
+            candidate_dates.append(dt.date() if hasattr(dt, "date") else dt)
+
+        earliest_expense = base_expenses.order_by("expense_date").first()
+        if earliest_expense and earliest_expense.expense_date:
+            candidate_dates.append(earliest_expense.expense_date)
+
+        property_start_date = min(candidate_dates) if candidate_dates else today
+
+        if not has_start_param:
+            start_date_str = property_start_date.strftime("%Y-%m-%d")
+        if not has_end_param:
+            end_date_str = today.strftime("%Y-%m-%d")
+
+        start_date = None
+        end_date = None
+        if start_date_str:
+            try:
+                start_date = datetime.strptime(start_date_str, "%Y-%m-%d").date()
+            except ValueError:
+                start_date = property_start_date
+                start_date_str = property_start_date.strftime("%Y-%m-%d")
+        if end_date_str:
+            try:
+                end_date = datetime.strptime(end_date_str, "%Y-%m-%d").date()
+            except ValueError:
+                end_date = today
+                end_date_str = today.strftime("%Y-%m-%d")
+
+        payments_qs = base_payments
+        expenses_qs = base_expenses
+        invoices_qs = base_invoices
+
+        # Opening Net Cash Balance prior to start_date if narrowed
+        if start_date and start_date > property_start_date:
+            prior_in = (
+                base_payments.filter(payment_date__date__lt=start_date).aggregate(
+                    total=Sum("amount")
+                )["total"]
+                or Decimal("0.00")
+            )
+            prior_out = (
+                base_expenses.filter(expense_date__lt=start_date).aggregate(
+                    total=Sum("amount")
+                )["total"]
+                or Decimal("0.00")
+            )
+            opening_balance = prior_in - prior_out
+
+        if start_date:
+            payments_qs = payments_qs.filter(payment_date__date__gte=start_date)
+            expenses_qs = expenses_qs.filter(expense_date__gte=start_date)
+            invoices_qs = invoices_qs.filter(
+                Q(billing_month__gte=start_date)
+                | Q(billing_month__isnull=True, created_at__date__gte=start_date)
+            )
+
+        if end_date:
+            payments_qs = payments_qs.filter(payment_date__date__lte=end_date)
+            expenses_qs = expenses_qs.filter(expense_date__lte=end_date)
+            invoices_qs = invoices_qs.filter(
+                Q(billing_month__lte=end_date)
+                | Q(billing_month__isnull=True, created_at__date__lte=end_date)
+            )
+
+        raw_events = []
+
+        for pay in payments_qs:
+            tx_date = (
+                pay.payment_date.date()
+                if hasattr(pay.payment_date, "date")
+                else pay.payment_date
+            )
+            ref = (
+                getattr(pay, "reference_number", None)
+                or getattr(pay, "mpesa_receipt_number", None)
+                or f"PAY-{pay.id}"
+            )
+            unit_num = (
+                pay.invoice.lease.unit.unit_number
+                if pay.invoice and pay.invoice.lease and pay.invoice.lease.unit
+                else "—"
+            )
+            tenant_obj = (
+                pay.invoice.lease.tenant
+                if pay.invoice and pay.invoice.lease
+                else None
+            )
+            tenant_name = (
+                tenant_obj.user.get_full_name() or tenant_obj.user.username
+                if tenant_obj and getattr(tenant_obj, "user", None)
+                else str(tenant_obj or "Tenant")
+            )
+            method = getattr(pay, "method", "") or "Rent"
+            raw_events.append({
+                "date": tx_date,
+                "sort_order": 0,
+                "id": pay.id,
+                "reference": ref,
+                "type": "Income",
+                "category": method,
+                "description": f"Collection — Unit {unit_num} ({tenant_name})",
+                "credit": pay.amount or Decimal("0.00"),
+                "debit": Decimal("0.00"),
+            })
+
+        for exp in expenses_qs:
+            tx_date = exp.expense_date or (
+                exp.created_at.date() if getattr(exp, "created_at", None) else today
+            )
+            cat_label = (
+                exp.get_category_display()
+                if hasattr(exp, "get_category_display")
+                else str(exp.category or "Expense").replace("_", " ").title()
+            )
+            funding_label = (
+                exp.get_funding_source_display()
+                if hasattr(exp, "get_funding_source_display")
+                else str(exp.funding_source or "")
+            )
+            desc_parts = [exp.title] if getattr(exp, "title", None) else []
+            if getattr(exp, "description", None):
+                desc_parts.append(exp.description)
+            if funding_label:
+                desc_parts.append(f"[{funding_label}]")
+            raw_events.append({
+                "date": tx_date,
+                "sort_order": 1,
+                "id": exp.id,
+                "reference": f"EXP-{exp.id}",
+                "type": "Expense",
+                "category": cat_label,
+                "description": " — ".join(desc_parts) if desc_parts else f"{cat_label} Expense",
+                "credit": Decimal("0.00"),
+                "debit": exp.amount or Decimal("0.00"),
+            })
+
+        raw_events.sort(key=lambda item: (item["date"], item["sort_order"], item["id"]))
+
+        running = opening_balance
+        for event in raw_events:
+            running += event["credit"] - event["debit"]
+            total_collections += event["credit"]
+            total_expenses += event["debit"]
+            event["running_balance"] = running
+            ledger_entries.append(event)
+
+        net_cash_flow = total_collections - total_expenses
+        closing_balance = running
+
+        total_invoiced = (
+            invoices_qs.aggregate(total=Sum("amount_due"))["total"] or Decimal("0.00")
+        )
+        period_uncollected = max(total_invoiced - total_collections, Decimal("0.00"))
+
+        total_units = selected_property.units.count()
+        occupied_units = (
+            Lease.objects.filter(
+                unit__property=selected_property,
+                status=Lease.Status.ACTIVE,
+            )
+            .values("unit_id")
+            .distinct()
+            .count()
+        )
+        unit_summary = {
+            "total": total_units,
+            "occupied": occupied_units,
+            "vacant": max(total_units - occupied_units, 0),
+        }
+
+    context = {
+        "properties": properties,
+        "selected_property": selected_property,
+        "property_start_date": property_start_date,
+        "start_date": start_date_str,
+        "end_date": end_date_str,
+        "opening_balance": opening_balance,
+        "ledger_entries": ledger_entries,
+        "total_collections": total_collections,
+        "total_expenses": total_expenses,
+        "net_cash_flow": net_cash_flow,
+        "closing_balance": closing_balance,
+        "total_invoiced": total_invoiced,
+        "period_uncollected": period_uncollected,
+        "unit_summary": unit_summary,
+        "active_nav": "reports",
+        "active_report": "property-statements",
+    }
+    return render(request, "management/reports/property_statement.html", context)
+
+
+@management_access_required
+def arrears_report_view(request):
+    """
+    Generates a comprehensive Arrears & Aging Report across all accessible properties,
+    including both active and vacated tenants with outstanding balances.
+    """
+    properties = get_accessible_properties(request).order_by("name")
+    today = timezone.localdate()
+
+    balance_expr = ExpressionWrapper(
+        F("amount_due") - Coalesce(F("amount_paid"), Value(Decimal("0.00")), output_field=DecimalField()),
+        output_field=DecimalField(),
+    )
+
+    invoices_qs = (
+        RentInvoice.objects.filter(lease__unit__property__in=properties)
+        .exclude(status=RentInvoice.Status.PAID)
+        .annotate(remaining_balance=balance_expr)
+        .filter(remaining_balance__gt=0)
+        .select_related(
+            "lease",
+            "lease__tenant",
+            "lease__tenant__user",
+            "lease__unit",
+            "lease__unit__property",
+        )
+        .order_by("due_date", "lease__unit__property__name", "lease__unit__unit_number")
+    )
+
+    selected_property_id = (request.GET.get("property") or "").strip()
+    selected_occupancy = (request.GET.get("occupancy") or "ALL").strip().upper()
+    selected_aging = (request.GET.get("aging") or "ALL").strip().upper()
+    search_query = (request.GET.get("search") or "").strip()
+
+    if selected_property_id.isdigit():
+        invoices_qs = invoices_qs.filter(lease__unit__property_id=int(selected_property_id))
+
+    if selected_occupancy == "VACATED":
+        invoices_qs = invoices_qs.filter(
+            Q(lease__tenant__occupancy_status=Tenant.OccupancyStatus.VACATED)
+            | Q(lease__tenant__vacated_at__isnull=False)
+        )
+    elif selected_occupancy == "ACTIVE":
+        invoices_qs = invoices_qs.exclude(
+            Q(lease__tenant__occupancy_status=Tenant.OccupancyStatus.VACATED)
+            | Q(lease__tenant__vacated_at__isnull=False)
+        )
+
+    if search_query:
+        invoices_qs = invoices_qs.filter(
+            Q(lease__tenant__user__first_name__icontains=search_query)
+            | Q(lease__tenant__user__last_name__icontains=search_query)
+            | Q(lease__tenant__user__username__icontains=search_query)
+            | Q(lease__tenant__phone__icontains=search_query)
+            | Q(lease__unit__unit_number__icontains=search_query)
+            | Q(lease__unit__property__name__icontains=search_query)
+        )
+
+    aging_summary = {
+        "current": Decimal("0.00"),
+        "days_1_30": Decimal("0.00"),
+        "days_31_60": Decimal("0.00"),
+        "days_61_90": Decimal("0.00"),
+        "days_90_plus": Decimal("0.00"),
+    }
+
+    arrears_rows = []
+    total_billed_on_arrears = Decimal("0.00")
+    total_paid_on_arrears = Decimal("0.00")
+    total_arrears = Decimal("0.00")
+    total_overdue = Decimal("0.00")
+    affected_tenant_ids = set()
+
+    for inv in invoices_qs:
+        due = inv.due_date or today
+        days_overdue = (today - due).days
+
+        if days_overdue <= 0:
+            bucket_key = "CURRENT"
+            bucket_label = "Current (Not Due)"
+            aging_summary["current"] += inv.remaining_balance
+        elif days_overdue <= 30:
+            bucket_key = "1_30"
+            bucket_label = f"{days_overdue}d (1–30 Days)"
+            aging_summary["days_1_30"] += inv.remaining_balance
+        elif days_overdue <= 60:
+            bucket_key = "31_60"
+            bucket_label = f"{days_overdue}d (31–60 Days)"
+            aging_summary["days_31_60"] += inv.remaining_balance
+        elif days_overdue <= 90:
+            bucket_key = "61_90"
+            bucket_label = f"{days_overdue}d (61–90 Days)"
+            aging_summary["days_61_90"] += inv.remaining_balance
+        else:
+            bucket_key = "90_PLUS"
+            bucket_label = f"{days_overdue}d (90+ Days)"
+            aging_summary["days_90_plus"] += inv.remaining_balance
+
+        if selected_aging == "OVERDUE" and days_overdue <= 0:
+            continue
+        if selected_aging in {"CURRENT", "1_30", "31_60", "61_90", "90_PLUS"} and bucket_key != selected_aging:
+            continue
+
+        tenant_obj = inv.lease.tenant
+        is_vacated = (
+            getattr(tenant_obj, "occupancy_status", "") == Tenant.OccupancyStatus.VACATED
+            or getattr(tenant_obj, "vacated_at", None) is not None
+        )
+        tenant_name = (
+            tenant_obj.user.get_full_name() or tenant_obj.user.username
+            if getattr(tenant_obj, "user", None)
+            else str(tenant_obj)
+        )
+
+        amt_due = inv.amount_due or Decimal("0.00")
+        amt_paid = inv.amount_paid or Decimal("0.00")
+        bal = inv.remaining_balance
+
+        total_billed_on_arrears += amt_due
+        total_paid_on_arrears += amt_paid
+        total_arrears += bal
+        if days_overdue > 0:
+            total_overdue += bal
+        affected_tenant_ids.add(tenant_obj.pk)
+
+        arrears_rows.append({
+            "invoice": inv,
+            "invoice_ref": getattr(inv, "invoice_number", None) or f"INV-{inv.id}",
+            "charge_type_label": inv.get_charge_type_display() if hasattr(inv, "get_charge_type_display") else "Billing",
+            "tenant": tenant_obj,
+            "tenant_name": tenant_name,
+            "tenant_phone": getattr(tenant_obj, "phone", "") or "—",
+            "is_vacated": is_vacated,
+            "property_obj": inv.lease.unit.property,
+            "unit_number": inv.lease.unit.unit_number,
+            "billing_month": inv.billing_month,
+            "due_date": due,
+            "days_overdue": max(days_overdue, 0),
+            "bucket_key": bucket_key,
+            "bucket_label": bucket_label,
+            "amount_due": amt_due,
+            "amount_paid": amt_paid,
+            "balance": bal,
+        })
+
+    context = {
+        "properties": properties,
+        "selected_property_id": selected_property_id,
+        "selected_occupancy": selected_occupancy,
+        "selected_aging": selected_aging,
+        "search_query": search_query,
+        "arrears_rows": arrears_rows,
+        "aging_summary": aging_summary,
+        "total_billed_on_arrears": total_billed_on_arrears,
+        "total_paid_on_arrears": total_paid_on_arrears,
+        "total_arrears": total_arrears,
+        "total_overdue": total_overdue,
+        "affected_tenants_count": len(affected_tenant_ids),
+        "today": today,
+        "active_nav": "reports",
+        "active_report": "arrears",
+    }
+    return render(request, "management/reports/arrears_report.html", context)
+
+
+@management_access_required
+def expenses_report_view(request):
+    """
+    Generates a comprehensive Property Expenses Report across accessible properties
+    with filtering by property, category, funding source, date range, and search query,
+    plus category and property breakdowns for print/PDF output.
+    """
+    properties = get_accessible_properties(request).order_by("name")
+    today = timezone.localdate()
+
+    expenses_qs = (
+        Expense.objects.filter(property__in=properties)
+        .select_related("property", "unit", "related_lease__tenant__user", "created_by")
+        .order_by("-expense_date", "-created_at", "-id")
+    )
+
+    selected_property_id = (request.GET.get("property") or "").strip()
+    selected_category = (request.GET.get("category") or "ALL").strip().upper()
+    selected_funding = (request.GET.get("funding_source") or "ALL").strip().upper()
+    start_date_str = (request.GET.get("start_date") or "").strip()
+    end_date_str = (request.GET.get("end_date") or "").strip()
+    search_query = (request.GET.get("search") or "").strip()
+
+    if selected_property_id.isdigit():
+        expenses_qs = expenses_qs.filter(property_id=int(selected_property_id))
+
+    if selected_category and selected_category != "ALL":
+        expenses_qs = expenses_qs.filter(category__iexact=selected_category)
+
+    if selected_funding in {choice[0] for choice in Expense.FundingSource.choices}:
+        expenses_qs = expenses_qs.filter(funding_source=selected_funding)
+
+    start_date = None
+    end_date = None
+    if start_date_str:
+        try:
+            start_date = datetime.strptime(start_date_str, "%Y-%m-%d").date()
+            expenses_qs = expenses_qs.filter(expense_date__gte=start_date)
+        except ValueError:
+            start_date_str = ""
+
+    if end_date_str:
+        try:
+            end_date = datetime.strptime(end_date_str, "%Y-%m-%d").date()
+            expenses_qs = expenses_qs.filter(expense_date__lte=end_date)
+        except ValueError:
+            end_date_str = ""
+
+    if search_query:
+        expenses_qs = expenses_qs.filter(
+            Q(title__icontains=search_query)
+            | Q(description__icontains=search_query)
+            | Q(category__icontains=search_query)
+            | Q(vendor__icontains=search_query)
+            | Q(property__name__icontains=search_query)
+            | Q(created_by__first_name__icontains=search_query)
+            | Q(created_by__last_name__icontains=search_query)
+            | Q(created_by__username__icontains=search_query)
+        )
+
+    expense_rows = []
+    total_expenses = Decimal("0.00")
+    operating_rent_total = Decimal("0.00")
+    deposit_deduction_total = Decimal("0.00")
+    month_to_date_expenses = Decimal("0.00")
+    category_totals = {}
+    property_totals = {}
+
+    month_start = today.replace(day=1)
+    category_label_map = dict(Expense.Category.choices)
+
+    for exp in expenses_qs:
+        amt = exp.amount or Decimal("0.00")
+        exp_date = exp.expense_date or (
+            exp.created_at.date() if getattr(exp, "created_at", None) else today
+        )
+        raw_cat = (getattr(exp, "category", None) or "OTHER").strip().upper()
+        cat_label = category_label_map.get(raw_cat, raw_cat.replace("_", " ").title() or "Other")
+        funding_label = (
+            exp.get_funding_source_display()
+            if hasattr(exp, "get_funding_source_display")
+            else str(exp.funding_source or "OPERATING_RENT")
+        )
+        prop_obj = exp.property
+        prop_name = prop_obj.name if prop_obj else "—"
+
+        recorded_by = "—"
+        if getattr(exp, "created_by", None):
+            recorded_by = (
+                exp.created_by.get_full_name() or exp.created_by.username
+            )
+
+        total_expenses += amt
+        if exp.funding_source == Expense.FundingSource.DEPOSIT:
+            deposit_deduction_total += amt
+        else:
+            operating_rent_total += amt
+
+        if month_start <= exp_date <= today:
+            month_to_date_expenses += amt
+
+        category_totals[cat_label] = category_totals.get(cat_label, Decimal("0.00")) + amt
+        property_totals[prop_name] = property_totals.get(prop_name, Decimal("0.00")) + amt
+
+        expense_rows.append({
+            "expense": exp,
+            "expense_ref": f"EXP-{exp.id}",
+            "expense_date": exp_date,
+            "property_obj": prop_obj,
+            "property_name": prop_name,
+            "category_label": cat_label,
+            "funding_source": exp.funding_source,
+            "funding_label": funding_label,
+            "title": getattr(exp, "title", "") or "—",
+            "description": getattr(exp, "description", "") or "—",
+            "recorded_by": recorded_by,
+            "amount": amt,
+        })
+
+    expense_count = len(expense_rows)
+    average_expense = (
+        (total_expenses / Decimal(expense_count))
+        if expense_count > 0
+        else Decimal("0.00")
+    )
+
+    category_options = [
+        {"value": str(code).upper(), "label": str(label)}
+        for code, label in Expense.Category.choices
+    ]
+
+    category_breakdown = [
+        {
+            "label": label,
+            "amount": amt,
+            "percentage": (
+                (amt / total_expenses * Decimal("100"))
+                if total_expenses > Decimal("0.00")
+                else Decimal("0.00")
+            ),
+        }
+        for label, amt in sorted(
+            category_totals.items(), key=lambda item: item[1], reverse=True
+        )
+    ]
+
+    property_breakdown = [
+        {
+            "name": name,
+            "amount": amt,
+            "percentage": (
+                (amt / total_expenses * Decimal("100"))
+                if total_expenses > Decimal("0.00")
+                else Decimal("0.00")
+            ),
+        }
+        for name, amt in sorted(
+            property_totals.items(), key=lambda item: item[1], reverse=True
+        )
+    ]
+
+    context = {
+        "properties": properties,
+        "category_options": category_options,
+        "funding_choices": Expense.FundingSource.choices,
+        "selected_property_id": selected_property_id,
+        "selected_category": selected_category,
+        "selected_funding_source": selected_funding,
+        "start_date": start_date_str,
+        "end_date": end_date_str,
+        "search_query": search_query,
+        "expense_rows": expense_rows,
+        "expense_count": expense_count,
+        "total_expenses": total_expenses,
+        "operating_rent_total": operating_rent_total,
+        "deposit_deduction_total": deposit_deduction_total,
+        "month_to_date_expenses": month_to_date_expenses,
+        "average_expense": average_expense,
+        "category_breakdown": category_breakdown,
+        "property_breakdown": property_breakdown,
+        "today": today,
+        "active_nav": "reports",
+        "active_report": "expenses",
+    }
+    return render(request, "management/reports/expenses_report.html", context)
+
+
+@management_access_required
+def month_on_month_report_view(request):
+    """
+    Generates a comprehensive Month on Month (MoM) Financial & Decision Report
+    across accessible properties, computing billed vs. collected rent, uncollected
+    gap, operating expenses, expense ratio, net operating income, MoM deltas,
+    occupancy rate, and automated management decision signals.
+    """
+    properties = get_accessible_properties(request).order_by("name")
+    today = timezone.localdate()
+
+    selected_property_id = (request.GET.get("property") or "").strip()
+    selected_year_str = (request.GET.get("year") or "").strip()
+    months_back_str = (request.GET.get("months") or "12").strip()
+    quick_range = (request.GET.get("range") or "").strip().lower()
+
+    scoped_properties = properties
+    selected_property = None
+    if selected_property_id.isdigit():
+        selected_property = properties.filter(pk=int(selected_property_id)).first()
+        if selected_property:
+            scoped_properties = properties.filter(pk=selected_property.pk)
+
+    completed_val = (
+        Payment.Status.COMPLETED if hasattr(Payment, "Status") else "COMPLETED"
+    )
+
+    invoices_qs = RentInvoice.objects.filter(
+        lease__unit__property__in=scoped_properties
+    )
+    payments_qs = Payment.objects.filter(
+        invoice__lease__unit__property__in=scoped_properties,
+        status=completed_val,
+    )
+    expenses_qs = Expense.objects.filter(property__in=scoped_properties)
+    leases_qs = Lease.objects.filter(unit__property__in=scoped_properties)
+
+    years_set = {today.year}
+    for dt in invoices_qs.exclude(billing_month__isnull=True).values_list("billing_month", flat=True):
+        years_set.add(dt.year)
+    for dt in payments_qs.exclude(payment_date__isnull=True).values_list("payment_date", flat=True):
+        years_set.add(dt.date().year if hasattr(dt, "date") else dt.year)
+    for dt in expenses_qs.exclude(expense_date__isnull=True).values_list("expense_date", flat=True):
+        years_set.add(dt.year)
+
+    available_years = sorted(years_set, reverse=True)
+
+    month_starts = []
+    if quick_range == "ytd":
+        selected_year_str = ""
+        cursor = today.replace(year=today.year, month=1, day=1)
+        end_month = today.replace(day=1)
+        while cursor <= end_month:
+            month_starts.append(cursor)
+            if cursor.month == 12:
+                cursor = cursor.replace(year=cursor.year + 1, month=1, day=1)
+            else:
+                cursor = cursor.replace(month=cursor.month + 1, day=1)
+    elif selected_year_str.isdigit():
+        year_val = int(selected_year_str)
+        for m in range(1, 13):
+            month_starts.append(today.replace(year=year_val, month=m, day=1))
+    else:
+        try:
+            months_count = int(months_back_str)
+        except ValueError:
+            months_count = 12
+        if months_count not in {6, 12, 24}:
+            months_count = 12
+            months_back_str = "12"
+
+        cursor = today.replace(day=1)
+        for _ in range(months_count):
+            month_starts.append(cursor)
+            if cursor.month == 1:
+                cursor = cursor.replace(year=cursor.year - 1, month=12, day=1)
+            else:
+                cursor = cursor.replace(month=cursor.month - 1, day=1)
+        month_starts.reverse()
+
+    total_units = Unit.objects.filter(property__in=scoped_properties).count()
+
+    invoice_records = list(
+        invoices_qs.values("billing_month", "created_at", "amount_due")
+    )
+    payment_records = list(
+        payments_qs.values("payment_date", "created_at", "amount")
+    )
+    expense_records = list(
+        expenses_qs.values("expense_date", "created_at", "amount")
+    )
+    lease_records = list(
+        leases_qs.values("unit_id", "start_date", "end_date")
+    )
+
+    mom_rows = []
+    prev_collected = None
+    prev_net_income = None
+
+    total_billed_all = Decimal("0.00")
+    total_collected_all = Decimal("0.00")
+    total_uncollected_all = Decimal("0.00")
+    total_expenses_all = Decimal("0.00")
+    total_net_income_all = Decimal("0.00")
+
+    attention_months_count = 0
+    deficit_months_count = 0
+
+    for m_start in month_starts:
+        if m_start.month == 12:
+            next_month = m_start.replace(year=m_start.year + 1, month=1, day=1)
+        else:
+            next_month = m_start.replace(month=m_start.month + 1, day=1)
+
+        billed = Decimal("0.00")
+        for inv in invoice_records:
+            ref_date = inv["billing_month"] or (
+                inv["created_at"].date() if hasattr(inv["created_at"], "date") else inv["created_at"]
+            )
+            if ref_date and m_start <= ref_date < next_month:
+                billed += inv["amount_due"] or Decimal("0.00")
+
+        collected = Decimal("0.00")
+        for pay in payment_records:
+            raw_pdate = pay["payment_date"] or pay["created_at"]
+            p_date = raw_pdate.date() if hasattr(raw_pdate, "date") else raw_pdate
+            if p_date and m_start <= p_date < next_month:
+                collected += pay["amount"] or Decimal("0.00")
+
+        expenses_amt = Decimal("0.00")
+        for exp in expense_records:
+            raw_edate = exp["expense_date"] or exp["created_at"]
+            e_date = raw_edate.date() if hasattr(raw_edate, "date") else raw_edate
+            if e_date and m_start <= e_date < next_month:
+                expenses_amt += exp["amount"] or Decimal("0.00")
+
+        net_income = collected - expenses_amt
+        uncollected = max(billed - collected, Decimal("0.00"))
+
+        collection_rate = (
+            min((collected / billed * Decimal("100")), Decimal("100.00"))
+            if billed > Decimal("0.00")
+            else Decimal("0.00")
+        )
+
+        expense_ratio = (
+            (expenses_amt / collected * Decimal("100"))
+            if collected > Decimal("0.00")
+            else (Decimal("100.00") if expenses_amt > Decimal("0.00") else Decimal("0.00"))
+        )
+
+        occupied_unit_ids = {
+            ls["unit_id"]
+            for ls in lease_records
+            if ls["unit_id"]
+            and ls["start_date"]
+            and ls["start_date"] < next_month
+            and (ls["end_date"] is None or ls["end_date"] >= m_start)
+        }
+        occupied_units = len(occupied_unit_ids)
+        occupancy_rate = (
+            min((Decimal(occupied_units) / Decimal(total_units) * Decimal("100")), Decimal("100.00"))
+            if total_units > 0
+            else Decimal("0.00")
+        )
+
+        if prev_collected is not None:
+            mom_diff = collected - prev_collected
+            if prev_collected > Decimal("0.00"):
+                mom_pct = ((collected - prev_collected) / prev_collected) * Decimal("100")
+            else:
+                mom_pct = Decimal("100.00") if collected > Decimal("0.00") else Decimal("0.00")
+        else:
+            mom_diff = None
+            mom_pct = None
+
+        net_mom_diff = (net_income - prev_net_income) if prev_net_income is not None else None
+
+        has_activity = (
+            billed > Decimal("0.00")
+            or collected > Decimal("0.00")
+            or expenses_amt > Decimal("0.00")
+        )
+        if net_income < Decimal("0.00"):
+            status_code = "DEFICIT"
+            status_label = "Net Deficit"
+            status_class = "bg-danger-subtle text-danger border-danger-subtle"
+            attention_months_count += 1
+            deficit_months_count += 1
+        elif billed > Decimal("0.00") and collection_rate < Decimal("85.00"):
+            status_code = "LOW_COLLECTION"
+            status_label = "Follow Up Arrears"
+            status_class = "bg-warning-subtle text-dark border-warning-subtle"
+            attention_months_count += 1
+        elif collected > Decimal("0.00") and expense_ratio > Decimal("35.00"):
+            status_code = "HIGH_EXPENSE"
+            status_label = "Review Expenses"
+            status_class = "bg-info-subtle text-dark border-info-subtle"
+            attention_months_count += 1
+        elif has_activity:
+            status_code = "HEALTHY"
+            status_label = "Healthy"
+            status_class = "bg-success-subtle text-success border-success-subtle"
+        else:
+            status_code = "IDLE"
+            status_label = "No Activity"
+            status_class = "bg-light text-muted border"
+
+        total_billed_all += billed
+        total_collected_all += collected
+        total_uncollected_all += uncollected
+        total_expenses_all += expenses_amt
+        total_net_income_all += net_income
+
+        mom_rows.append({
+            "month_start": m_start,
+            "month_label": m_start.strftime("%b %Y"),
+            "billed": billed,
+            "collected": collected,
+            "uncollected": uncollected,
+            "expenses": expenses_amt,
+            "net_income": net_income,
+            "collection_rate": round(collection_rate, 1),
+            "expense_ratio": round(expense_ratio, 1),
+            "occupancy_rate": round(occupancy_rate, 1),
+            "mom_diff": mom_diff,
+            "mom_pct": round(mom_pct, 1) if mom_pct is not None else None,
+            "net_mom_diff": net_mom_diff,
+            "status_code": status_code,
+            "status_label": status_label,
+            "status_class": status_class,
+        })
+
+        prev_collected = collected
+        prev_net_income = net_income
+
+    months_count_actual = len(mom_rows)
+    avg_monthly_collected = (
+        (total_collected_all / Decimal(months_count_actual))
+        if months_count_actual > 0
+        else Decimal("0.00")
+    )
+    avg_monthly_expenses = (
+        (total_expenses_all / Decimal(months_count_actual))
+        if months_count_actual > 0
+        else Decimal("0.00")
+    )
+    overall_collection_rate = (
+        min((total_collected_all / total_billed_all * Decimal("100")), Decimal("100.00"))
+        if total_billed_all > Decimal("0.00")
+        else Decimal("0.00")
+    )
+    overall_expense_ratio = (
+        (total_expenses_all / total_collected_all * Decimal("100"))
+        if total_collected_all > Decimal("0.00")
+        else Decimal("0.00")
+    )
+
+    active_rows = [
+        r for r in mom_rows
+        if r["collected"] > 0 or r["expenses"] > 0 or r["billed"] > 0
+    ]
+    best_collection_month = max(active_rows, key=lambda r: r["collected"]) if active_rows else None
+    peak_expense_month = max(active_rows, key=lambda r: r["expenses"]) if active_rows else None
+
+    table_rows = list(reversed(mom_rows))
+
+    context = {
+        "properties": properties,
+        "selected_property": selected_property,
+        "selected_property_id": selected_property_id,
+        "available_years": available_years,
+        "selected_year": selected_year_str,
+        "months_filter": months_back_str,
+        "quick_range": quick_range,
+        "mom_rows": table_rows,
+        "chart_labels": json.dumps([r["month_label"] for r in mom_rows]),
+        "chart_billed": json.dumps([float(r["billed"]) for r in mom_rows]),
+        "chart_collected": json.dumps([float(r["collected"]) for r in mom_rows]),
+        "chart_uncollected": json.dumps([float(r["uncollected"]) for r in mom_rows]),
+        "chart_expenses": json.dumps([float(r["expenses"]) for r in mom_rows]),
+        "chart_net_income": json.dumps([float(r["net_income"]) for r in mom_rows]),
+        "chart_collection_rate": json.dumps([float(r["collection_rate"]) for r in mom_rows]),
+        "chart_expense_ratio": json.dumps([float(r["expense_ratio"]) for r in mom_rows]),
+        "chart_occupancy": json.dumps([float(r["occupancy_rate"]) for r in mom_rows]),
+        "total_billed": total_billed_all,
+        "total_collected": total_collected_all,
+        "total_uncollected": total_uncollected_all,
+        "total_expenses": total_expenses_all,
+        "total_net_income": total_net_income_all,
+        "avg_monthly_collected": avg_monthly_collected,
+        "avg_monthly_expenses": avg_monthly_expenses,
+        "overall_collection_rate": round(overall_collection_rate, 1),
+        "overall_expense_ratio": round(overall_expense_ratio, 1),
+        "best_collection_month": best_collection_month,
+        "peak_expense_month": peak_expense_month,
+        "attention_months_count": attention_months_count,
+        "deficit_months_count": deficit_months_count,
+        "today": today,
+        "active_nav": "reports",
+        "active_report": "month-on-month",
+    }
+    return render(request, "management/reports/month_on_month_report.html", context)
+
+
+@management_access_required
+def year_on_year_report_view(request):
+    """
+    Generates a comprehensive Year on Year (YoY) Financial & Decision Report
+    across accessible properties, comparing annual billed rent, collected revenue,
+    uncollected gap, operating expenses, expense ratio, net operating income,
+    YoY growth deltas, average occupancy, and monthly seasonality across years.
+    """
+    properties = get_accessible_properties(request).order_by("name")
+    today = timezone.localdate()
+
+    selected_property_id = (request.GET.get("property") or "").strip()
+    compare_mode = (request.GET.get("mode") or "full").strip().lower()
+    if compare_mode not in {"full", "ytd"}:
+        compare_mode = "full"
+
+    scoped_properties = properties
+    selected_property = None
+    if selected_property_id.isdigit():
+        selected_property = properties.filter(pk=int(selected_property_id)).first()
+        if selected_property:
+            scoped_properties = properties.filter(pk=selected_property.pk)
+
+    completed_val = (
+        Payment.Status.COMPLETED if hasattr(Payment, "Status") else "COMPLETED"
+    )
+
+    invoices_qs = RentInvoice.objects.filter(
+        lease__unit__property__in=scoped_properties
+    )
+    payments_qs = Payment.objects.filter(
+        invoice__lease__unit__property__in=scoped_properties,
+        status=completed_val,
+    )
+    expenses_qs = Expense.objects.filter(property__in=scoped_properties)
+    leases_qs = Lease.objects.filter(unit__property__in=scoped_properties)
+
+    invoice_records = list(
+        invoices_qs.values("billing_month", "created_at", "amount_due")
+    )
+    payment_records = list(
+        payments_qs.values("payment_date", "created_at", "amount")
+    )
+    expense_records = list(
+        expenses_qs.values("expense_date", "created_at", "amount")
+    )
+    lease_records = list(
+        leases_qs.values("unit_id", "start_date", "end_date")
+    )
+
+    years_set = {today.year, today.year - 1}
+    for inv in invoice_records:
+        ref_date = inv["billing_month"] or (
+            inv["created_at"].date() if hasattr(inv["created_at"], "date") else inv["created_at"]
+        )
+        if ref_date:
+            years_set.add(ref_date.year)
+    for pay in payment_records:
+        raw_pdate = pay["payment_date"] or pay["created_at"]
+        p_date = raw_pdate.date() if hasattr(raw_pdate, "date") else raw_pdate
+        if p_date:
+            years_set.add(p_date.year)
+    for exp in expense_records:
+        raw_edate = exp["expense_date"] or exp["created_at"]
+        e_date = raw_edate.date() if hasattr(raw_edate, "date") else raw_edate
+        if e_date:
+            years_set.add(e_date.year)
+
+    sorted_years = sorted(years_set)
+    total_units = Unit.objects.filter(property__in=scoped_properties).count()
+
+    yoy_rows = []
+    prev_collected = None
+    prev_net_income = None
+    prev_expenses = None
+
+    grand_billed = Decimal("0.00")
+    grand_collected = Decimal("0.00")
+    grand_uncollected = Decimal("0.00")
+    grand_expenses = Decimal("0.00")
+    grand_net_income = Decimal("0.00")
+
+    seasonality_by_year = {yr: [0.0] * 12 for yr in sorted_years}
+
+    for yr in sorted_years:
+        year_start = today.replace(year=yr, month=1, day=1)
+        if compare_mode == "ytd":
+            try:
+                cutoff_inclusive = today.replace(year=yr)
+            except ValueError:
+                cutoff_inclusive = today.replace(year=yr, day=28)
+            period_end_exclusive = cutoff_inclusive + timezone.timedelta(days=1)
+            months_evaluated = today.month
+        else:
+            period_end_exclusive = today.replace(year=yr + 1, month=1, day=1)
+            months_evaluated = 12
+
+        billed = Decimal("0.00")
+        for inv in invoice_records:
+            ref_date = inv["billing_month"] or (
+                inv["created_at"].date() if hasattr(inv["created_at"], "date") else inv["created_at"]
+            )
+            if ref_date and year_start <= ref_date < period_end_exclusive:
+                billed += inv["amount_due"] or Decimal("0.00")
+
+        collected = Decimal("0.00")
+        for pay in payment_records:
+            raw_pdate = pay["payment_date"] or pay["created_at"]
+            p_date = raw_pdate.date() if hasattr(raw_pdate, "date") else raw_pdate
+            if p_date and year_start <= p_date < period_end_exclusive:
+                amt = pay["amount"] or Decimal("0.00")
+                collected += amt
+                seasonality_by_year[yr][p_date.month - 1] += float(amt)
+
+        expenses_amt = Decimal("0.00")
+        for exp in expense_records:
+            raw_edate = exp["expense_date"] or exp["created_at"]
+            e_date = raw_edate.date() if hasattr(raw_edate, "date") else raw_edate
+            if e_date and year_start <= e_date < period_end_exclusive:
+                expenses_amt += exp["amount"] or Decimal("0.00")
+
+        net_income = collected - expenses_amt
+        uncollected = max(billed - collected, Decimal("0.00"))
+
+        collection_rate = (
+            min((collected / billed * Decimal("100")), Decimal("100.00"))
+            if billed > Decimal("0.00")
+            else Decimal("0.00")
+        )
+
+        expense_ratio = (
+            (expenses_amt / collected * Decimal("100"))
+            if collected > Decimal("0.00")
+            else (Decimal("100.00") if expenses_amt > Decimal("0.00") else Decimal("0.00"))
+        )
+
+        profit_margin = (
+            (net_income / collected * Decimal("100"))
+            if collected > Decimal("0.00")
+            else Decimal("0.00")
+        )
+
+        occ_rates = []
+        for m in range(1, months_evaluated + 1):
+            m_start = today.replace(year=yr, month=m, day=1)
+            if m == 12:
+                m_next = today.replace(year=yr + 1, month=1, day=1)
+            else:
+                m_next = today.replace(year=yr, month=m + 1, day=1)
+
+            occ_units = {
+                ls["unit_id"]
+                for ls in lease_records
+                if ls["unit_id"]
+                and ls["start_date"]
+                and ls["start_date"] < m_next
+                and (ls["end_date"] is None or ls["end_date"] >= m_start)
+            }
+            if total_units > 0:
+                occ_rates.append(
+                    min((Decimal(len(occ_units)) / Decimal(total_units) * Decimal("100")), Decimal("100.00"))
+                )
+            else:
+                occ_rates.append(Decimal("0.00"))
+
+        avg_occupancy = (
+            (sum(occ_rates) / Decimal(len(occ_rates)))
+            if occ_rates
+            else Decimal("0.00")
+        )
+
+        if prev_collected is not None:
+            rev_yoy_diff = collected - prev_collected
+            if prev_collected > Decimal("0.00"):
+                rev_yoy_pct = ((collected - prev_collected) / prev_collected) * Decimal("100")
+            else:
+                rev_yoy_pct = Decimal("100.00") if collected > Decimal("0.00") else Decimal("0.00")
+        else:
+            rev_yoy_diff = None
+            rev_yoy_pct = None
+
+        if prev_net_income is not None:
+            noi_yoy_diff = net_income - prev_net_income
+            if abs(prev_net_income) > Decimal("0.00"):
+                noi_yoy_pct = ((net_income - prev_net_income) / abs(prev_net_income)) * Decimal("100")
+            else:
+                noi_yoy_pct = Decimal("100.00") if net_income > Decimal("0.00") else Decimal("0.00")
+        else:
+            noi_yoy_diff = None
+            noi_yoy_pct = None
+
+        exp_yoy_diff = (expenses_amt - prev_expenses) if prev_expenses is not None else None
+
+        has_activity = (
+            billed > Decimal("0.00")
+            or collected > Decimal("0.00")
+            or expenses_amt > Decimal("0.00")
+        )
+        if net_income < Decimal("0.00"):
+            signal_label = "Net Deficit"
+            signal_class = "bg-danger-subtle text-danger border-danger-subtle"
+        elif rev_yoy_pct is not None and rev_yoy_pct < Decimal("0.00") and has_activity:
+            signal_label = "Revenue Contraction"
+            signal_class = "bg-warning-subtle text-dark border-warning-subtle"
+        elif billed > Decimal("0.00") and collection_rate < Decimal("85.00"):
+            signal_label = "Arrears Drag"
+            signal_class = "bg-warning-subtle text-dark border-warning-subtle"
+        elif collected > Decimal("0.00") and expense_ratio > Decimal("35.00"):
+            signal_label = "High Expense Ratio"
+            signal_class = "bg-info-subtle text-dark border-info-subtle"
+        elif has_activity:
+            signal_label = "Growth / Healthy"
+            signal_class = "bg-success-subtle text-success border-success-subtle"
+        else:
+            signal_label = "No Activity"
+            signal_class = "bg-light text-muted border"
+
+        grand_billed += billed
+        grand_collected += collected
+        grand_uncollected += uncollected
+        grand_expenses += expenses_amt
+        grand_net_income += net_income
+
+        yoy_rows.append({
+            "year": yr,
+            "is_current_year": yr == today.year,
+            "billed": billed,
+            "collected": collected,
+            "uncollected": uncollected,
+            "expenses": expenses_amt,
+            "net_income": net_income,
+            "collection_rate": round(collection_rate, 1),
+            "expense_ratio": round(expense_ratio, 1),
+            "profit_margin": round(profit_margin, 1),
+            "avg_occupancy": round(avg_occupancy, 1),
+            "rev_yoy_diff": rev_yoy_diff,
+            "rev_yoy_pct": round(rev_yoy_pct, 1) if rev_yoy_pct is not None else None,
+            "noi_yoy_diff": noi_yoy_diff,
+            "noi_yoy_pct": round(noi_yoy_pct, 1) if noi_yoy_pct is not None else None,
+            "exp_yoy_diff": exp_yoy_diff,
+            "signal_label": signal_label,
+            "signal_class": signal_class,
+        })
+
+        prev_collected = collected
+        prev_net_income = net_income
+        prev_expenses = expenses_amt
+
+    overall_collection_rate = (
+        min((grand_collected / grand_billed * Decimal("100")), Decimal("100.00"))
+        if grand_billed > Decimal("0.00")
+        else Decimal("0.00")
+    )
+    overall_expense_ratio = (
+        (grand_expenses / grand_collected * Decimal("100"))
+        if grand_collected > Decimal("0.00")
+        else Decimal("0.00")
+    )
+
+    current_yr_row = next((r for r in yoy_rows if r["year"] == today.year), None)
+    prior_yr_row = next((r for r in yoy_rows if r["year"] == today.year - 1), None)
+
+    active_yr_rows = [
+        r for r in yoy_rows
+        if r["collected"] > 0 or r["expenses"] > 0 or r["billed"] > 0
+    ]
+    best_noi_year = max(active_yr_rows, key=lambda r: r["net_income"]) if active_yr_rows else None
+    highest_collection_year = max(active_yr_rows, key=lambda r: r["collected"]) if active_yr_rows else None
+
+    recent_years_for_seasonality = sorted_years[-4:]
+    palette = [
+        "rgb(108, 117, 125)",
+        "rgb(217, 119, 6)",
+        "rgb(25, 135, 84)",
+        "rgb(13, 110, 253)",
+    ]
+    seasonality_datasets = []
+    for idx, yr in enumerate(recent_years_for_seasonality):
+        color = palette[idx % len(palette)]
+        seasonality_datasets.append({
+            "label": str(yr),
+            "data": seasonality_by_year[yr],
+            "borderColor": color,
+            "backgroundColor": color,
+            "borderWidth": 2.5 if yr == today.year else 1.75,
+            "tension": 0.25,
+            "fill": False,
+        })
+
+    table_rows = list(reversed(yoy_rows))
+
+    context = {
+        "properties": properties,
+        "selected_property": selected_property,
+        "selected_property_id": selected_property_id,
+        "compare_mode": compare_mode,
+        "yoy_rows": table_rows,
+        "current_yr_row": current_yr_row,
+        "prior_yr_row": prior_yr_row,
+        "best_noi_year": best_noi_year,
+        "highest_collection_year": highest_collection_year,
+        "grand_billed": grand_billed,
+        "grand_collected": grand_collected,
+        "grand_uncollected": grand_uncollected,
+        "grand_expenses": grand_expenses,
+        "grand_net_income": grand_net_income,
+        "overall_collection_rate": round(overall_collection_rate, 1),
+        "overall_expense_ratio": round(overall_expense_ratio, 1),
+        "chart_years": json.dumps([str(r["year"]) for r in yoy_rows]),
+        "chart_billed": json.dumps([float(r["billed"]) for r in yoy_rows]),
+        "chart_collected": json.dumps([float(r["collected"]) for r in yoy_rows]),
+        "chart_expenses": json.dumps([float(r["expenses"]) for r in yoy_rows]),
+        "chart_net_income": json.dumps([float(r["net_income"]) for r in yoy_rows]),
+        "chart_collection_rate": json.dumps([float(r["collection_rate"]) for r in yoy_rows]),
+        "chart_expense_ratio": json.dumps([float(r["expense_ratio"]) for r in yoy_rows]),
+        "chart_occupancy": json.dumps([float(r["avg_occupancy"]) for r in yoy_rows]),
+        "seasonality_labels": json.dumps(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]),
+        "seasonality_datasets": json.dumps(seasonality_datasets),
+        "today": today,
+        "active_nav": "reports",
+        "active_report": "year-on-year",
+    }
+    return render(request, "management/reports/year_on_year_report.html", context)
+
+
+@management_access_required
+def property_grouping_report_view(request):
+    """
+    Generates a comprehensive Property Grouping & Portfolio Segmentation Report
+    across accessible properties, allowing grouping by Property Category, City/Location,
+    or Unit Type, with occupancy, billed vs. collected rent, arrears gap, operating
+    expenses, net operating income, revenue per unit, and decision signals.
+    """
+    properties = get_accessible_properties(request).order_by("name")
+    today = timezone.localdate()
+
+    group_by = (request.GET.get("group_by") or "category").strip().lower()
+    if group_by not in {"category", "city", "unit_type"}:
+        group_by = "category"
+
+    selected_property_id = (request.GET.get("property") or "").strip()
+    start_date_str = (request.GET.get("start_date") or "").strip()
+    end_date_str = (request.GET.get("end_date") or "").strip()
+    quick_range = (request.GET.get("range") or "").strip().lower()
+
+    if quick_range == "ytd":
+        start_date_str = today.replace(month=1, day=1).strftime("%Y-%m-%d")
+        end_date_str = today.strftime("%Y-%m-%d")
+    elif quick_range == "12m":
+        start_date_str = (today - timezone.timedelta(days=365)).strftime("%Y-%m-%d")
+        end_date_str = today.strftime("%Y-%m-%d")
+    elif quick_range == "mtd":
+        start_date_str = today.replace(day=1).strftime("%Y-%m-%d")
+        end_date_str = today.strftime("%Y-%m-%d")
+
+    start_date = None
+    end_date = None
+    if start_date_str:
+        try:
+            start_date = datetime.strptime(start_date_str, "%Y-%m-%d").date()
+        except ValueError:
+            start_date_str = ""
+    if end_date_str:
+        try:
+            end_date = datetime.strptime(end_date_str, "%Y-%m-%d").date()
+        except ValueError:
+            end_date_str = ""
+
+    scoped_properties = properties
+    selected_property = None
+    if selected_property_id.isdigit():
+        selected_property = properties.filter(pk=int(selected_property_id)).first()
+        if selected_property:
+            scoped_properties = properties.filter(pk=selected_property.pk)
+
+    completed_val = (
+        Payment.Status.COMPLETED if hasattr(Payment, "Status") else "COMPLETED"
+    )
+
+    category_choices = dict(Property._meta.get_field("category").choices)
+    unit_type_choices = dict(Unit._meta.get_field("unit_type").choices)
+
+    props_list = list(scoped_properties)
+    prop_map = {p.pk: p for p in props_list}
+
+    units_qs = Unit.objects.filter(property__in=scoped_properties).select_related("property")
+    units_list = list(units_qs)
+
+    active_occupied_unit_ids = set(
+        Lease.objects.filter(
+            unit__property__in=scoped_properties,
+            status=Lease.Status.ACTIVE,
+        ).values_list("unit_id", flat=True)
+    )
+
+    invoices_qs = RentInvoice.objects.filter(
+        lease__unit__property__in=scoped_properties
+    ).select_related("lease__unit", "lease__unit__property")
+
+    payments_qs = Payment.objects.filter(
+        invoice__lease__unit__property__in=scoped_properties,
+        status=completed_val,
+    ).select_related("invoice__lease__unit", "invoice__lease__unit__property")
+
+    expenses_qs = Expense.objects.filter(
+        property__in=scoped_properties
+    ).select_related("property")
+
+    if start_date:
+        invoices_qs = invoices_qs.filter(
+            Q(billing_month__gte=start_date)
+            | Q(billing_month__isnull=True, created_at__date__gte=start_date)
+        )
+        payments_qs = payments_qs.filter(
+            Q(payment_date__date__gte=start_date)
+            | Q(payment_date__isnull=True, created_at__date__gte=start_date)
+        )
+        expenses_qs = expenses_qs.filter(expense_date__gte=start_date)
+
+    if end_date:
+        invoices_qs = invoices_qs.filter(
+            Q(billing_month__lte=end_date)
+            | Q(billing_month__isnull=True, created_at__date__lte=end_date)
+        )
+        payments_qs = payments_qs.filter(
+            Q(payment_date__date__lte=end_date)
+            | Q(payment_date__isnull=True, created_at__date__lte=end_date)
+        )
+        expenses_qs = expenses_qs.filter(expense_date__lte=end_date)
+
+    def _resolve_property_group(prop):
+        if group_by == "city":
+            raw_city = (prop.city or "").strip()
+            key = raw_city.lower() if raw_city else "unspecified"
+            label = raw_city.title() if raw_city else "Unspecified City"
+            return key, label
+        raw_cat = (prop.category or "OTHER").strip().upper()
+        label = category_choices.get(raw_cat, raw_cat.replace("_", " ").title())
+        return raw_cat, label
+
+    def _resolve_unit_group(unit):
+        if group_by == "unit_type":
+            raw_ut = (unit.unit_type or "OTHER").strip().upper()
+            label = unit_type_choices.get(raw_ut, raw_ut.replace("_", " ").title())
+            return raw_ut, label
+        return _resolve_property_group(unit.property)
+
+    buckets = {}
+
+    def _ensure_bucket(key, label):
+        if key not in buckets:
+            buckets[key] = {
+                "key": key,
+                "label": label,
+                "property_ids": set(),
+                "total_units": 0,
+                "occupied_units": 0,
+                "vacant_units": 0,
+                "monthly_rent_potential": Decimal("0.00"),
+                "billed": Decimal("0.00"),
+                "collected": Decimal("0.00"),
+                "expenses": Decimal("0.00"),
+                "expenses_estimated": False,
+            }
+        return buckets[key]
+
+    for prop in props_list:
+        if group_by in {"category", "city"}:
+            g_key, g_label = _resolve_property_group(prop)
+            b = _ensure_bucket(g_key, g_label)
+            b["property_ids"].add(prop.pk)
+
+    for unit in units_list:
+        g_key, g_label = _resolve_unit_group(unit)
+        b = _ensure_bucket(g_key, g_label)
+        b["property_ids"].add(unit.property_id)
+        b["total_units"] += 1
+        b["monthly_rent_potential"] += unit.monthly_rent or Decimal("0.00")
+        if unit.pk in active_occupied_unit_ids or unit.status == Unit.Status.OCCUPIED:
+            b["occupied_units"] += 1
+        else:
+            b["vacant_units"] += 1
+
+    for inv in invoices_qs:
+        unit = inv.lease.unit if inv.lease else None
+        if not unit:
+            continue
+        g_key, g_label = _resolve_unit_group(unit)
+        b = _ensure_bucket(g_key, g_label)
+        b["billed"] += inv.amount_due or Decimal("0.00")
+
+    for pay in payments_qs:
+        unit = pay.invoice.lease.unit if (pay.invoice and pay.invoice.lease) else None
+        if not unit:
+            continue
+        g_key, g_label = _resolve_unit_group(unit)
+        b = _ensure_bucket(g_key, g_label)
+        b["collected"] += pay.amount or Decimal("0.00")
+
+    if group_by in {"category", "city"}:
+        for exp in expenses_qs:
+            prop = prop_map.get(exp.property_id)
+            if not prop:
+                continue
+            g_key, g_label = _resolve_property_group(prop)
+            b = _ensure_bucket(g_key, g_label)
+            b["expenses"] += exp.amount or Decimal("0.00")
+    else:
+        prop_unit_counts = {}
+        prop_unit_type_counts = {}
+        for unit in units_list:
+            prop_unit_counts[unit.property_id] = prop_unit_counts.get(unit.property_id, 0) + 1
+            ut_key, ut_label = _resolve_unit_group(unit)
+            _ensure_bucket(ut_key, ut_label)
+            prop_unit_type_counts.setdefault(unit.property_id, {})
+            prop_unit_type_counts[unit.property_id][ut_key] = (
+                prop_unit_type_counts[unit.property_id].get(ut_key, 0) + 1
+            )
+
+        for exp in expenses_qs:
+            amt = exp.amount or Decimal("0.00")
+            total_p_units = prop_unit_counts.get(exp.property_id, 0)
+            if total_p_units > 0:
+                for ut_key, count_in_prop in prop_unit_type_counts.get(exp.property_id, {}).items():
+                    share = (Decimal(count_in_prop) / Decimal(total_p_units)) * amt
+                    buckets[ut_key]["expenses"] += share
+                    buckets[ut_key]["expenses_estimated"] = True
+
+    group_rows = []
+    total_properties_count = len(props_list)
+    total_units_all = 0
+    total_occupied_all = 0
+    total_vacant_all = 0
+    total_potential_all = Decimal("0.00")
+    total_billed_all = Decimal("0.00")
+    total_collected_all = Decimal("0.00")
+    total_uncollected_all = Decimal("0.00")
+    total_expenses_all = Decimal("0.00")
+    total_net_income_all = Decimal("0.00")
+
+    for b in buckets.values():
+        t_units = b["total_units"]
+        occ_units = b["occupied_units"]
+        vac_units = b["vacant_units"]
+        billed = b["billed"]
+        collected = b["collected"]
+        expenses_amt = b["expenses"].quantize(Decimal("0.01"))
+        uncollected = max(billed - collected, Decimal("0.00"))
+        net_income = collected - expenses_amt
+
+        occupancy_rate = (
+            min((Decimal(occ_units) / Decimal(t_units) * Decimal("100")), Decimal("100.00"))
+            if t_units > 0
+            else Decimal("0.00")
+        )
+        collection_rate = (
+            min((collected / billed * Decimal("100")), Decimal("100.00"))
+            if billed > Decimal("0.00")
+            else Decimal("0.00")
+        )
+        expense_ratio = (
+            (expenses_amt / collected * Decimal("100"))
+            if collected > Decimal("0.00")
+            else (Decimal("100.00") if expenses_amt > Decimal("0.00") else Decimal("0.00"))
+        )
+        rev_per_unit = (
+            (collected / Decimal(t_units))
+            if t_units > 0
+            else Decimal("0.00")
+        )
+
+        if net_income < Decimal("0.00"):
+            signal_label = "Net Deficit"
+            signal_class = "bg-danger-subtle text-danger border-danger-subtle"
+        elif t_units > 0 and occupancy_rate < Decimal("75.00"):
+            signal_label = "High Vacancy"
+            signal_class = "bg-warning-subtle text-dark border-warning-subtle"
+        elif billed > Decimal("0.00") and collection_rate < Decimal("85.00"):
+            signal_label = "Arrears Risk"
+            signal_class = "bg-warning-subtle text-dark border-warning-subtle"
+        elif collected > Decimal("0.00") and expense_ratio > Decimal("35.00"):
+            signal_label = "High Cost Ratio"
+            signal_class = "bg-info-subtle text-dark border-info-subtle"
+        elif t_units > 0 or billed > 0 or collected > 0:
+            signal_label = "Strong Performer"
+            signal_class = "bg-success-subtle text-success border-success-subtle"
+        else:
+            signal_label = "No Activity"
+            signal_class = "bg-light text-muted border"
+
+        total_units_all += t_units
+        total_occupied_all += occ_units
+        total_vacant_all += vac_units
+        total_potential_all += b["monthly_rent_potential"]
+        total_billed_all += billed
+        total_collected_all += collected
+        total_uncollected_all += uncollected
+        total_expenses_all += expenses_amt
+        total_net_income_all += net_income
+
+        group_rows.append({
+            "key": b["key"],
+            "label": b["label"],
+            "property_count": len(b["property_ids"]),
+            "total_units": t_units,
+            "occupied_units": occ_units,
+            "vacant_units": vac_units,
+            "occupancy_rate": round(occupancy_rate, 1),
+            "monthly_rent_potential": b["monthly_rent_potential"],
+            "billed": billed,
+            "collected": collected,
+            "uncollected": uncollected,
+            "expenses": expenses_amt,
+            "expenses_estimated": b["expenses_estimated"],
+            "expense_ratio": round(expense_ratio, 1),
+            "net_income": net_income,
+            "collection_rate": round(collection_rate, 1),
+            "rev_per_unit": rev_per_unit,
+            "signal_label": signal_label,
+            "signal_class": signal_class,
+            "revenue_share": Decimal("0.0"),
+        })
+
+    for row in group_rows:
+        if total_collected_all > Decimal("0.00"):
+            row["revenue_share"] = round(
+                (row["collected"] / total_collected_all) * Decimal("100"), 1
+            )
+
+    group_rows.sort(key=lambda r: (r["collected"], r["total_units"]), reverse=True)
+
+    overall_occupancy = (
+        min((Decimal(total_occupied_all) / Decimal(total_units_all) * Decimal("100")), Decimal("100.00"))
+        if total_units_all > 0
+        else Decimal("0.00")
+    )
+    overall_collection_rate = (
+        min((total_collected_all / total_billed_all * Decimal("100")), Decimal("100.00"))
+        if total_billed_all > Decimal("0.00")
+        else Decimal("0.00")
+    )
+    overall_expense_ratio = (
+        (total_expenses_all / total_collected_all * Decimal("100"))
+        if total_collected_all > Decimal("0.00")
+        else Decimal("0.00")
+    )
+    overall_rev_per_unit = (
+        (total_collected_all / Decimal(total_units_all))
+        if total_units_all > 0
+        else Decimal("0.00")
+    )
+
+    top_noi_group = max(group_rows, key=lambda r: r["net_income"]) if group_rows else None
+    lowest_occ_group = (
+        min([r for r in group_rows if r["total_units"] > 0], key=lambda r: r["occupancy_rate"])
+        if any(r["total_units"] > 0 for r in group_rows)
+        else None
+    )
+
+    group_by_labels = {
+        "category": "Property Category",
+        "city": "City / Location",
+        "unit_type": "Unit Type",
+    }
+
+    context = {
+        "properties": properties,
+        "selected_property": selected_property,
+        "selected_property_id": selected_property_id,
+        "group_by": group_by,
+        "group_by_label": group_by_labels[group_by],
+        "start_date": start_date_str,
+        "end_date": end_date_str,
+        "quick_range": quick_range,
+        "group_rows": group_rows,
+        "top_noi_group": top_noi_group,
+        "lowest_occ_group": lowest_occ_group,
+        "total_properties_count": total_properties_count,
+        "total_units": total_units_all,
+        "total_occupied": total_occupied_all,
+        "total_vacant": total_vacant_all,
+        "total_potential": total_potential_all,
+        "total_billed": total_billed_all,
+        "total_collected": total_collected_all,
+        "total_uncollected": total_uncollected_all,
+        "total_expenses": total_expenses_all,
+        "total_net_income": total_net_income_all,
+        "overall_occupancy": round(overall_occupancy, 1),
+        "overall_collection_rate": round(overall_collection_rate, 1),
+        "overall_expense_ratio": round(overall_expense_ratio, 1),
+        "overall_rev_per_unit": overall_rev_per_unit,
+        "chart_labels": json.dumps([r["label"] for r in group_rows]),
+        "chart_collected": json.dumps([float(r["collected"]) for r in group_rows]),
+        "chart_expenses": json.dumps([float(r["expenses"]) for r in group_rows]),
+        "chart_net_income": json.dumps([float(r["net_income"]) for r in group_rows]),
+        "chart_occupancy": json.dumps([float(r["occupancy_rate"]) for r in group_rows]),
+        "chart_collection_rate": json.dumps([float(r["collection_rate"]) for r in group_rows]),
+        "chart_rev_per_unit": json.dumps([float(r["rev_per_unit"]) for r in group_rows]),
+        "today": today,
+        "active_nav": "reports",
+        "active_report": "property-grouping",
+    }
+    return render(request, "management/reports/property_grouping_report.html", context)
+
+
+@management_access_required
+def deleted_tenants_report_view(request):
+    """
+    Generates an Archived / Vacated Tenants ("Deleted Tenants") Audit Report
+    focusing on how each vacated tenant left the condition of the house,
+    move-out security deposit damage deductions, security deposit coverage, and balances.
+    """
+    properties = get_accessible_properties(request).order_by("name")
+    company = get_company(request)
+    today = timezone.localdate()
+
+    selected_property_id = (request.GET.get("property") or "").strip()
+    condition_filter = (request.GET.get("condition") or "ALL").strip().upper()
+    start_date_str = (request.GET.get("start_date") or "").strip()
+    end_date_str = (request.GET.get("end_date") or "").strip()
+    search_query = (request.GET.get("search") or "").strip()
+
+    start_date = None
+    end_date = None
+    if start_date_str:
+        try:
+            start_date = datetime.strptime(start_date_str, "%Y-%m-%d").date()
+        except ValueError:
+            start_date_str = ""
+    if end_date_str:
+        try:
+            end_date = datetime.strptime(end_date_str, "%Y-%m-%d").date()
+        except ValueError:
+            end_date_str = ""
+
+    scoped_properties = properties
+    selected_property = None
+    if selected_property_id.isdigit():
+        selected_property = properties.filter(pk=int(selected_property_id)).first()
+        if selected_property:
+            scoped_properties = properties.filter(pk=selected_property.pk)
+
+    scope_filter = Q(leases__unit__property__in=scoped_properties) | Q(
+        unit__property__in=scoped_properties
+    )
+    if company is not None and not selected_property:
+        scope_filter = scope_filter | Q(company=company)
+
+    vacated_tenants_qs = (
+        Tenant.objects.filter(scope_filter)
+        .filter(
+            Q(occupancy_status=Tenant.OccupancyStatus.VACATED)
+            | Q(vacated_at__isnull=False)
+        )
+        .select_related("user", "company", "unit", "unit__property")
+        .prefetch_related(
+            Prefetch(
+                "leases",
+                queryset=Lease.objects.select_related("unit", "unit__property").order_by(
+                    "-end_date", "-start_date", "-id"
+                ),
+            ),
+            "leases__invoices",
+            "vacation_requests",
+        )
+        .order_by("-vacated_at", "-updated_at", "-id")
+        .distinct()
+    )
+
+    if search_query:
+        vacated_tenants_qs = vacated_tenants_qs.filter(
+            Q(user__first_name__icontains=search_query)
+            | Q(user__last_name__icontains=search_query)
+            | Q(user__username__icontains=search_query)
+            | Q(phone__icontains=search_query)
+            | Q(national_id__icontains=search_query)
+            | Q(leases__unit__unit_number__icontains=search_query)
+            | Q(leases__unit__property__name__icontains=search_query)
+            | Q(unit__unit_number__icontains=search_query)
+        ).distinct()
+
+    maint_qs = (
+        MaintenanceRequest.objects.filter(unit__property__in=scoped_properties)
+        .select_related("tenant", "tenant__user", "unit", "unit__property")
+        .order_by("-reported_at", "-id")
+    )
+    maint_by_tenant = {}
+    maint_by_unit = {}
+    for m_req in maint_qs:
+        if getattr(m_req, "tenant_id", None):
+            maint_by_tenant.setdefault(m_req.tenant_id, []).append(m_req)
+        if getattr(m_req, "unit_id", None):
+            maint_by_unit.setdefault(m_req.unit_id, []).append(m_req)
+
+    # Move-out deposit deductions explicitly logged against leases/units
+    deposit_damage_expenses = list(
+        Expense.objects.filter(
+            property__in=scoped_properties,
+            category=Expense.Category.TENANT_DAMAGE,
+            funding_source=Expense.FundingSource.DEPOSIT,
+        )
+        .select_related("property", "unit", "related_lease")
+        .order_by("-expense_date", "-id")
+    )
+
+    damage_keywords = {
+        "damage",
+        "damaged",
+        "broken",
+        "crack",
+        "cracked",
+        "leak",
+        "leaking",
+        "hole",
+        "burn",
+        "burnt",
+        "stain",
+        "flood",
+        "fire",
+        "structural",
+        "vandal",
+        "shatter",
+        "dent",
+        "faulty",
+        "electrical",
+        "plumbing",
+        "repair",
+    }
+
+    def _is_damage_related(text_blob):
+        low = (text_blob or "").lower()
+        return any(kw in low for kw in damage_keywords)
+
+    tenant_rows = []
+    total_vacated_count = 0
+    damage_flagged_count = 0
+    clean_exit_count = 0
+    open_repairs_count = 0
+    total_damage_expenses = Decimal("0.00")
+    total_unsettled_balance = Decimal("0.00")
+
+    scoped_prop_ids = {p.pk for p in scoped_properties}
+
+    for t in vacated_tenants_qs:
+        tenant_leases = [
+            ls for ls in t.leases.all()
+            if ls.unit and ls.unit.property_id in scoped_prop_ids
+        ]
+        tenant_lease_ids = {ls.pk for ls in tenant_leases}
+        latest_lease = tenant_leases[0] if tenant_leases else None
+        last_unit = latest_lease.unit if (latest_lease and latest_lease.unit) else t.unit
+        last_property = last_unit.property if (last_unit and last_unit.property) else None
+
+        vacate_date_val = None
+        if t.vacated_at:
+            vacate_date_val = (
+                t.vacated_at.date() if hasattr(t.vacated_at, "date") else t.vacated_at
+            )
+        elif latest_lease and latest_lease.end_date:
+            vacate_date_val = latest_lease.end_date
+        elif getattr(t, "updated_at", None):
+            vacate_date_val = (
+                t.updated_at.date() if hasattr(t.updated_at, "date") else t.updated_at
+            )
+
+        if start_date and vacate_date_val and vacate_date_val < start_date:
+            continue
+        if end_date and vacate_date_val and vacate_date_val > end_date:
+            continue
+
+        tenant_name = (
+            t.user.get_full_name() or t.user.username
+            if getattr(t, "user", None)
+            else str(t)
+        )
+
+        v_reqs = list(t.vacation_requests.all())
+        exit_notes = []
+        for vr in v_reqs:
+            if vr.admin_notes:
+                exit_notes.append(vr.admin_notes.strip())
+            if vr.reason:
+                exit_notes.append(f"Vacate Reason: {vr.reason.strip()}")
+
+        seen_maint_ids = set()
+        combined_maint = []
+        for m_item in maint_by_tenant.get(t.pk, []):
+            if m_item.pk not in seen_maint_ids:
+                seen_maint_ids.add(m_item.pk)
+                combined_maint.append(m_item)
+
+        lease_unit_ids = {ls.unit_id for ls in tenant_leases if ls.unit_id}
+        if t.unit_id:
+            lease_unit_ids.add(t.unit_id)
+
+        lease_start_dates = [ls.start_date for ls in tenant_leases if ls.start_date]
+        earliest_stay = min(lease_start_dates) if lease_start_dates else None
+        latest_stay_end = vacate_date_val or today
+
+        for u_id in lease_unit_ids:
+            for m_item in maint_by_unit.get(u_id, []):
+                if m_item.pk in seen_maint_ids:
+                    continue
+                rep_date = (
+                    m_item.reported_at.date()
+                    if hasattr(m_item.reported_at, "date")
+                    else m_item.reported_at
+                )
+                within_stay = True
+                if earliest_stay and rep_date and rep_date < earliest_stay:
+                    within_stay = False
+                if latest_stay_end and rep_date and rep_date > (latest_stay_end + timezone.timedelta(days=30)):
+                    within_stay = False
+                if within_stay:
+                    seen_maint_ids.add(m_item.pk)
+                    combined_maint.append(m_item)
+
+        damage_history_items = []
+        open_issues_count = 0
+        tenant_damage_expense = Decimal("0.00")
+
+        for m_item in combined_maint:
+            title_txt = getattr(m_item, "title", "") or getattr(m_item, "subject", "") or ""
+            desc_txt = getattr(m_item, "description", "") or ""
+            cat_txt = str(getattr(m_item, "category", "") or "General").replace("_", " ").title()
+            status_raw = str(getattr(m_item, "status", "") or "").upper()
+            status_label = (
+                m_item.get_status_display()
+                if hasattr(m_item, "get_status_display")
+                else status_raw.replace("_", " ").title()
+            )
+            rep_date = (
+                m_item.reported_at.date()
+                if hasattr(m_item, "reported_at") and m_item.reported_at
+                else None
+            )
+
+            is_damage = _is_damage_related(f"{cat_txt} {title_txt} {desc_txt}")
+            is_open = status_raw not in {"RESOLVED", "COMPLETED", "CLOSED", "CANCELLED"}
+            if is_open:
+                open_issues_count += 1
+
+            summary_line = title_txt or desc_txt or f"{cat_txt} Request"
+            if desc_txt and title_txt and desc_txt.lower() not in title_txt.lower():
+                summary_line = f"{title_txt} — {desc_txt}"
+
+            damage_history_items.append({
+                "source": "Maintenance Request",
+                "date": rep_date,
+                "category": cat_txt,
+                "description": summary_line,
+                "status": status_label,
+                "is_open": is_open,
+                "is_damage": is_damage,
+                "cost": None,
+            })
+
+        for vr in v_reqs:
+            combined_exit_txt = f"{vr.reason or ''} {vr.admin_notes or ''}"
+            if _is_damage_related(combined_exit_txt):
+                vr_date = (
+                    vr.reviewed_at.date()
+                    if getattr(vr, "reviewed_at", None) and hasattr(vr.reviewed_at, "date")
+                    else vr.vacate_date
+                )
+                damage_history_items.append({
+                    "source": "Exit / Handover Note",
+                    "date": vr_date,
+                    "category": "Handover Inspection",
+                    "description": vr.admin_notes.strip() if vr.admin_notes else vr.reason.strip(),
+                    "status": vr.get_status_display() if hasattr(vr, "get_status_display") else vr.status,
+                    "is_open": False,
+                    "is_damage": True,
+                    "cost": None,
+                })
+
+        for exp in deposit_damage_expenses:
+            matched_by_lease = bool(exp.related_lease_id and exp.related_lease_id in tenant_lease_ids)
+            matched_by_unit = (
+                not exp.related_lease_id
+                and exp.unit_id
+                and exp.unit_id in lease_unit_ids
+            )
+            if matched_by_lease or matched_by_unit:
+                exp_amt = exp.amount or Decimal("0.00")
+                tenant_damage_expense += exp_amt
+                damage_history_items.append({
+                    "source": "Move-Out Deposit Deduction",
+                    "date": exp.expense_date,
+                    "category": "Tenant Damage (Deposit)",
+                    "description": exp.title or exp.description or "Move-out damage deduction",
+                    "status": exp.get_status_display() if hasattr(exp, "get_status_display") else exp.status,
+                    "is_open": False,
+                    "is_damage": True,
+                    "cost": exp_amt,
+                })
+
+        unsettled_balance = Decimal("0.00")
+        for ls in tenant_leases:
+            for inv in ls.invoices.all():
+                if inv.status != RentInvoice.Status.CANCELLED:
+                    bal = max(
+                        (inv.amount_due or Decimal("0.00")) - (inv.amount_paid or Decimal("0.00")),
+                        Decimal("0.00"),
+                    )
+                    unsettled_balance += bal
+
+        has_any_damage = any(item["is_damage"] for item in damage_history_items) or tenant_damage_expense > Decimal("0.00")
+        damage_count = sum(1 for item in damage_history_items if item["is_damage"])
+
+        if open_issues_count > 0:
+            condition_label = "Open Repairs"
+            condition_class = "bg-danger-subtle text-danger border-danger-subtle"
+            condition_summary = (
+                exit_notes[0]
+                if exit_notes
+                else (
+                    damage_history_items[0]["description"]
+                    if damage_history_items
+                    else f"{open_issues_count} open maintenance/repair item(s) recorded."
+                )
+            )
+        elif has_any_damage:
+            condition_label = "Damage Recorded"
+            condition_class = "bg-warning-subtle text-dark border-warning-subtle"
+            condition_summary = (
+                exit_notes[0]
+                if exit_notes
+                else damage_history_items[0]["description"]
+            )
+        else:
+            condition_label = "Clean / No Damage"
+            condition_class = "bg-success-subtle text-success border-success-subtle"
+            condition_summary = (
+                exit_notes[0]
+                if exit_notes
+                else "No move-out deposit deductions or damage incidents recorded."
+            )
+
+        if condition_filter == "DAMAGE" and not (has_any_damage or open_issues_count > 0):
+            continue
+        if condition_filter == "OPEN_REPAIRS" and open_issues_count == 0:
+            continue
+        if condition_filter == "CLEAN" and (has_any_damage or open_issues_count > 0):
+            continue
+        if condition_filter == "UNSETTLED" and unsettled_balance <= Decimal("0.00"):
+            continue
+
+        security_deposit = latest_lease.security_deposit if latest_lease else Decimal("0.00")
+        net_deposit_after_damage = security_deposit - tenant_damage_expense
+
+        total_vacated_count += 1
+        if has_any_damage or open_issues_count > 0:
+            damage_flagged_count += 1
+        else:
+            clean_exit_count += 1
+        if open_issues_count > 0:
+            open_repairs_count += 1
+        total_damage_expenses += tenant_damage_expense
+        total_unsettled_balance += unsettled_balance
+
+        tenant_rows.append({
+            "tenant_id": t.pk,
+            "tenant_name": tenant_name,
+            "phone": getattr(t, "phone", "") or "—",
+            "property_name": last_property.name if last_property else "—",
+            "unit_number": last_unit.unit_number if last_unit else "—",
+            "vacated_date": vacate_date_val,
+            "security_deposit": security_deposit,
+            "damage_expense": tenant_damage_expense,
+            "net_deposit_after_damage": net_deposit_after_damage,
+            "unsettled_balance": unsettled_balance,
+            "condition_label": condition_label,
+            "condition_class": condition_class,
+            "condition_summary": condition_summary,
+            "damage_count": damage_count,
+            "open_issues_count": open_issues_count,
+            "damage_history_items": damage_history_items,
+            "exit_notes": exit_notes,
+        })
+
+    clean_exit_rate = (
+        round((Decimal(clean_exit_count) / Decimal(total_vacated_count) * Decimal("100")), 1)
+        if total_vacated_count > 0
+        else Decimal("0.0")
+    )
+
+    context = {
+        "properties": properties,
+        "selected_property": selected_property,
+        "selected_property_id": selected_property_id,
+        "condition_filter": condition_filter,
+        "start_date": start_date_str,
+        "end_date": end_date_str,
+        "search_query": search_query,
+        "tenant_rows": tenant_rows,
+        "total_vacated_count": total_vacated_count,
+        "damage_flagged_count": damage_flagged_count,
+        "clean_exit_count": clean_exit_count,
+        "open_repairs_count": open_repairs_count,
+        "clean_exit_rate": clean_exit_rate,
+        "total_damage_expenses": total_damage_expenses,
+        "total_unsettled_balance": total_unsettled_balance,
+        "today": today,
+        "active_nav": "reports",
+        "active_report": "deleted-tenants",
+    }
+    return render(request, "management/reports/deleted_tenants_report.html", context)
+
+VACATED_LEASE_STATUSES = {"ENDED", "TERMINATED", "EXPIRED", "VACATED"}
+
+
+def _is_deposit_refunded(lease):
+    """Checks common refund-tracking attributes/relations if present on Lease or VacationRequest."""
+    for attr in ("deposit_refunded", "is_deposit_refunded", "refund_processed", "refunded"):
+        if bool(getattr(lease, attr, False)):
+            return True
+
+    if hasattr(lease, "vacation_requests"):
+        for vr in lease.vacation_requests.all():
+            if any(
+                bool(getattr(vr, flag, False))
+                for flag in ("deposit_refunded", "is_deposit_refunded", "refund_completed", "refunded")
+            ):
+                return True
+            vr_status = str(getattr(vr, "status", "") or "").upper()
+            if vr_status in {"REFUNDED", "COMPLETED", "SETTLED"}:
+                return True
+
+    return False
+
+
+@login_required
+def report_deposits_view(request):
+    selected_property_id = request.GET.get("property", "").strip()
+    status_filter = request.GET.get("status", "").strip()
+    refund_filter = request.GET.get("refund_status", "").strip()
+    search_query = request.GET.get("q", "").strip()
+
+    properties = Property.objects.order_by("name")
+    leases_qs = (
+        Lease.objects.select_related(
+            "unit",
+            "unit__property",
+            "tenant",
+            "tenant__user",
+        )
+        .order_by("-start_date", "-id")
+    )
+
+    if hasattr(Lease, "vacation_requests"):
+        leases_qs = leases_qs.prefetch_related("vacation_requests")
+
+    if selected_property_id:
+        leases_qs = leases_qs.filter(unit__property_id=selected_property_id)
+
+    if status_filter:
+        leases_qs = leases_qs.filter(status=status_filter)
+
+    if search_query:
+        leases_qs = leases_qs.filter(
+            Q(unit__unit_number__icontains=search_query)
+            | Q(tenant__user__first_name__icontains=search_query)
+            | Q(tenant__user__last_name__icontains=search_query)
+            | Q(tenant__user__username__icontains=search_query)
+        )
+
+    rows = []
+    total_held = Decimal("0.00")
+    total_deducted = Decimal("0.00")
+    total_balance = Decimal("0.00")
+    today = timezone.localdate()
+
+    for lease in leases_qs:
+        unit = lease.unit
+        water_elec_dep = getattr(unit, "water_electricity_deposit", Decimal("0.00")) or Decimal("0.00")
+        one_month_dep = getattr(unit, "one_month_deposit", Decimal("0.00")) or Decimal("0.00")
+        held_amount = water_elec_dep + one_month_dep
+
+        deducted_amount = Decimal("0.00")
+        if hasattr(lease, "expenses"):
+            deducted_amount = (
+                lease.expenses.filter(funding_source="DEPOSIT").aggregate(
+                    total=Sum("amount")
+                )["total"]
+                or Decimal("0.00")
+            )
+
+        net_balance = max(held_amount - deducted_amount, Decimal("0.00"))
+
+        raw_status = str(lease.status or "").upper()
+        unit_status = str(getattr(unit, "status", "") or "").upper()
+        end_date = getattr(lease, "end_date", None)
+        has_vacated = (
+            raw_status in VACATED_LEASE_STATUSES
+            or unit_status == "VACANT"
+            or (end_date is not None and end_date <= today and raw_status != "ACTIVE")
+        )
+
+        if has_vacated and net_balance > Decimal("0.00"):
+            if _is_deposit_refunded(lease):
+                refund_status = "Refunded"
+                refund_badge_type = "refunded"
+            else:
+                refund_status = "Not Refunded"
+                refund_badge_type = "unrefunded"
+        elif has_vacated and net_balance == Decimal("0.00"):
+            refund_status = "Settled (KSh 0.00)"
+            refund_badge_type = "settled"
+        else:
+            refund_status = "Active / Held"
+            refund_badge_type = "active"
+
+        if refund_filter:
+            if refund_filter == "NOT_REFUNDED" and refund_status != "Not Refunded":
+                continue
+            if refund_filter == "REFUNDED" and refund_status != "Refunded":
+                continue
+
+        total_held += held_amount
+        total_deducted += deducted_amount
+        total_balance += net_balance
+
+        tenant_user = getattr(getattr(lease, "tenant", None), "user", None)
+        tenant_name = (
+            tenant_user.get_full_name() or tenant_user.username
+            if tenant_user
+            else "Unassigned"
+        )
+
+        rows.append({
+            "lease": lease,
+            "property_name": unit.property.name if unit and unit.property else "—",
+            "unit_number": unit.unit_number if unit else "—",
+            "tenant_name": tenant_name,
+            "status": lease.status,
+            "status_display": lease.get_status_display() if hasattr(lease, "get_status_display") else lease.status,
+            "water_elec_deposit": water_elec_dep,
+            "one_month_deposit": one_month_dep,
+            "held_amount": held_amount,
+            "deducted_amount": deducted_amount,
+            "net_balance": net_balance,
+            "has_vacated": has_vacated,
+            "refund_status": refund_status,
+            "refund_badge_type": refund_badge_type,
+        })
+
+    context = {
+        "active_nav": "reports",
+        "active_report": "deposits",
+        "properties": properties,
+        "selected_property_id": selected_property_id,
+        "status_filter": status_filter,
+        "refund_filter": refund_filter,
+        "search_query": search_query,
+        "rows": rows,
+        "total_held": total_held,
+        "total_deducted": total_deducted,
+        "total_balance": total_balance,
+    }
+    return render(request, "management/reports/report_deposits.html", context)
+
+@login_required
+def report_payment_statement_view(request):
+    selected_property_id = request.GET.get("property", "").strip()
+    method_filter = request.GET.get("method", "").strip()
+    status_filter = request.GET.get("status", "").strip()
+    date_from = request.GET.get("date_from", "").strip()
+    date_to = request.GET.get("date_to", "").strip()
+    search_query = request.GET.get("q", "").strip()
+
+    properties = Property.objects.order_by("name")
+
+    # Detect date field name dynamically to match your schema
+    payment_fields = {f.name for f in Payment._meta.get_fields()}
+    date_field = next(
+        (f for f in ("payment_date", "paid_at", "transaction_date", "created_at") if f in payment_fields),
+        "id",
+    )
+
+    payments_qs = Payment.objects.all().order_by(f"-{date_field}", "-id")
+
+    # Apply select_related safely depending on your Payment FK structure
+    rel_paths = []
+    if "invoice" in payment_fields:
+        rel_paths.extend(["invoice", "invoice__lease", "invoice__lease__unit", "invoice__lease__unit__property", "invoice__lease__tenant", "invoice__lease__tenant__user"])
+    elif "lease" in payment_fields:
+        rel_paths.extend(["lease", "lease__unit", "lease__unit__property", "lease__tenant", "lease__tenant__user"])
+    if rel_paths:
+        payments_qs = payments_qs.select_related(*rel_paths)
+
+    if selected_property_id:
+        if "invoice" in payment_fields:
+            payments_qs = payments_qs.filter(invoice__lease__unit__property_id=selected_property_id)
+        elif "lease" in payment_fields:
+            payments_qs = payments_qs.filter(lease__unit__property_id=selected_property_id)
+
+    if method_filter and "payment_method" in payment_fields:
+        payments_qs = payments_qs.filter(payment_method=method_filter)
+    elif method_filter and "method" in payment_fields:
+        payments_qs = payments_qs.filter(method=method_filter)
+
+    if status_filter and "status" in payment_fields:
+        payments_qs = payments_qs.filter(status=status_filter)
+
+    if date_from and date_field != "id":
+        lookup = f"{date_field}__date__gte" if date_field in ("paid_at", "created_at") else f"{date_field}__gte"
+        payments_qs = payments_qs.filter(**{lookup: date_from})
+
+    if date_to and date_field != "id":
+        lookup = f"{date_field}__date__lte" if date_field in ("paid_at", "created_at") else f"{date_field}__lte"
+        payments_qs = payments_qs.filter(**{lookup: date_to})
+
+    if search_query:
+        q_filter = Q()
+        for ref_field in ("reference_number", "reference", "mpesa_receipt_number", "transaction_id"):
+            if ref_field in payment_fields:
+                q_filter |= Q(**{f"{ref_field}__icontains": search_query})
+
+        prefix = "invoice__lease__" if "invoice" in payment_fields else ("lease__" if "lease" in payment_fields else "")
+        if prefix:
+            q_filter |= (
+                Q(**{f"{prefix}unit__unit_number__icontains": search_query})
+                | Q(**{f"{prefix}tenant__user__first_name__icontains": search_query})
+                | Q(**{f"{prefix}tenant__user__last_name__icontains": search_query})
+                | Q(**{f"{prefix}tenant__user__username__icontains": search_query})
+            )
+        if q_filter:
+            payments_qs = payments_qs.filter(q_filter)
+
+    rows = []
+    total_collected = Decimal("0.00")
+    total_pending = Decimal("0.00")
+
+    for payment in payments_qs:
+        invoice = getattr(payment, "invoice", None)
+        lease = getattr(invoice, "lease", None) if invoice else getattr(payment, "lease", None)
+        unit = getattr(lease, "unit", None)
+        prop = getattr(unit, "property", None)
+        tenant_user = getattr(getattr(lease, "tenant", None), "user", None)
+        tenant_name = (
+            tenant_user.get_full_name() or tenant_user.username
+            if tenant_user
+            else "Unassigned"
+        )
+
+        amount = getattr(payment, "amount", Decimal("0.00")) or Decimal("0.00")
+        raw_status = str(getattr(payment, "status", "COMPLETED") or "COMPLETED").upper()
+
+        if raw_status in ("COMPLETED", "PAID", "CONFIRMED", "SUCCESS"):
+            total_collected += amount
+            status_badge = "completed"
+        elif raw_status in ("FAILED", "REVERSED", "CANCELLED"):
+            status_badge = "failed"
+        else:
+            total_pending += amount
+            status_badge = "pending"
+
+        method_display = (
+            payment.get_payment_method_display()
+            if hasattr(payment, "get_payment_method_display")
+            else (
+                payment.get_method_display()
+                if hasattr(payment, "get_method_display")
+                else (getattr(payment, "payment_method", None) or getattr(payment, "method", "—"))
+            )
+        )
+
+        ref_code = (
+            getattr(payment, "mpesa_receipt_number", None)
+            or getattr(payment, "reference_number", None)
+            or getattr(payment, "reference", None)
+            or getattr(payment, "transaction_id", None)
+            or "—"
+        )
+
+        paid_date = getattr(payment, date_field, None)
+
+        rows.append({
+            "payment": payment,
+            "date": paid_date,
+            "property_name": prop.name if prop else "—",
+            "unit_number": unit.unit_number if unit else "—",
+            "tenant_name": tenant_name,
+            "reference": ref_code,
+            "method": method_display,
+            "amount": amount,
+            "status_display": payment.get_status_display() if hasattr(payment, "get_status_display") else raw_status.title(),
+            "status_badge": status_badge,
+        })
+
+    context = {
+        "active_nav": "reports",
+        "active_report": "payment-statement",
+        "properties": properties,
+        "selected_property_id": selected_property_id,
+        "method_filter": method_filter,
+        "status_filter": status_filter,
+        "date_from": date_from,
+        "date_to": date_to,
+        "search_query": search_query,
+        "rows": rows,
+        "payment_count": len(rows),
+        "total_collected": total_collected,
+        "total_pending": total_pending,
+    }
+    return render(request, "management/reports/report_payment_statement.html", context)
+
+
+# =========================================================
+# REPORTS & PDF DISPATCH
+# =========================================================
+
+
+@management_access_required
+def property_financial_report(request, property_id):
+    properties = get_accessible_properties(request)
+    property_obj = get_object_or_404(properties, pk=property_id)
+
+    start_date = request.GET.get("start_date") or None
+    end_date = request.GET.get("end_date") or None
+
+    try:
+        pdf_buffer = generate_financial_report(
+            property_obj, start_date=start_date, end_date=end_date
+        )
+
+        filename = f"Financial_Report_{property_obj.name.replace(' ', '_')}.pdf"
+        return FileResponse(pdf_buffer, as_attachment=True, filename=filename)
+
+    except TypeError:
+        messages.error(
+            request,
+            "Date filtering is not supported for this report generator.",
+        )
+        return redirect("property-analysis-detail", property_id=property_obj.pk)
+
+    except Exception as e:
+        messages.error(request, f"Failed to generate report: {str(e)}")
+        return redirect("property-analysis-detail", property_id=property_obj.pk)
+
+
+@management_access_required
+def generate_financial_pdf(request, property_id):
+    properties = get_accessible_properties(request)
+    property_obj = get_object_or_404(properties, id=property_id)
+
+    start_date = request.GET.get("start_date")
+    end_date = request.GET.get("end_date")
+
+    try:
+        expenses = property_obj.expenses.all().order_by("-expense_date", "-created_at")
+        invoices = RentInvoice.objects.filter(lease__unit__property=property_obj)
+        payments = Payment.objects.filter(invoice__in=invoices)
+        property_leases = Lease.objects.filter(unit__property=property_obj)
+        units = Unit.objects.filter(property=property_obj)
+
+        date_heading = "All Historical Data"
+        if start_date and end_date:
+            try:
+                s_date = datetime.strptime(start_date, "%Y-%m-%d").date()
+                e_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+                expenses = expenses.filter(expense_date__range=[s_date, e_date])
+                payments = payments.filter(payment_date__range=[s_date, e_date])
+                invoices = invoices.filter(created_at__date__range=[s_date, e_date])
+
+                new_tenants_count = (
+                    property_leases.filter(start_date__range=[s_date, e_date])
+                    .values("tenant")
+                    .distinct()
+                    .count()
+                )
+                evacuated_tenants_count = (
+                    property_leases.filter(
+                        Q(status__iexact="terminated")
+                        | Q(status__iexact="ended")
+                        | Q(status__iexact="vacated"),
+                        end_date__range=[s_date, e_date],
+                    )
+                    .values("tenant")
+                    .distinct()
+                    .count()
+                )
+
+                date_heading = f"Period: {s_date.strftime('%d %b %Y')} to {e_date.strftime('%d %b %Y')}"
+            except ValueError:
+                new_tenants_count = (
+                    property_leases.filter(status__iexact="active")
+                    .values("tenant")
+                    .distinct()
+                    .count()
+                )
+                evacuated_tenants_count = (
+                    property_leases.filter(
+                        Q(status__iexact="terminated") | Q(status__iexact="ended")
+                    )
+                    .values("tenant")
+                    .distinct()
+                    .count()
+                )
+                date_heading = "All Historical Data"
+        else:
+            new_tenants_count = (
+                property_leases.filter(status__iexact="active")
+                .values("tenant")
+                .distinct()
+                .count()
+            )
+            evacuated_tenants_count = (
+                property_leases.filter(
+                    Q(status__iexact="terminated") | Q(status__iexact="ended")
+                )
+                .values("tenant")
+                .distinct()
+                .count()
+            )
+
+        collected_rent = payments.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+        total_expenses = expenses.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+        expected_revenue = invoices.aggregate(total=Sum("amount_due"))["total"] or Decimal("0.00")
+        net_income = collected_rent - total_expenses
+
+        outstanding_rent = max(Decimal("0.00"), expected_revenue - collected_rent)
+
+        collection_rate = (
+            (collected_rent / expected_revenue * 100) if expected_revenue > 0 else 0.0
+        )
+        profit_margin = (
+            (net_income / collected_rent * 100) if collected_rent > 0 else 0.0
+        )
+
+        total_units_count = units.count()
+        active_leases = property_leases.filter(status__iexact="active")
+        occupied_units_count = active_leases.values("unit").distinct().count()
+        occupancy_rate = (
+            (occupied_units_count / total_units_count * 100)
+            if total_units_count > 0
+            else 0.0
+        )
+
+        active_lease_units = active_leases.values_list("unit_id", flat=True)
+        unit_counts = units.values("unit_type").annotate(
+            total_units=Count("id", distinct=True),
+            active_tenants=Count("id", filter=Q(id__in=active_lease_units), distinct=True),
+        )
+
+        chart_buffer = io.BytesIO()
+        fig, ax = plt.subplots(figsize=(6.5, 2.0), dpi=150)
+
+        months = [
+            "Sep", "Oct", "Nov", "Dec", "Jan", "Feb",
+            "Mar", "Apr", "May", "Jun", "Jul", "Aug",
+        ]
+        rev_trend = [0] * 11 + [float(collected_rent)]
+        exp_trend = [0] * 11 + [float(total_expenses)]
+
+        ax.plot(months, rev_trend, marker="o", label="Revenue", color="#2563eb", linewidth=1.5)
+        ax.plot(months, exp_trend, marker="o", label="Expenses", color="#f97316", linewidth=1.5)
+        ax.set_title("Monthly Revenue vs Operating Expenses", fontsize=9.5, fontweight="bold", pad=6)
+        ax.set_ylabel("KSh", fontsize=8)
+        ax.tick_params(axis="both", which="major", labelsize=7)
+        ax.grid(True, linestyle="--", alpha=0.5)
+        ax.legend(fontsize=7.5, loc="upper left")
+        plt.tight_layout()
+        plt.savefig(chart_buffer, format="png")
+        plt.close(fig)
+        chart_buffer.seek(0)
+
+        pdf_title = f"{property_obj.name} - Financial Report"
+
+        pdf_buffer = io.BytesIO()
+        doc = SimpleDocTemplate(
+            pdf_buffer,
+            pagesize=letter,
+            rightMargin=36,
+            leftMargin=36,
+            topMargin=36,
+            bottomMargin=36,
+            title=pdf_title,
+            author="PropertyPro",
+        )
+        elements = []
+        styles = getSampleStyleSheet()
+
+        title_style = ParagraphStyle(
+            "DocTitle",
+            parent=styles["Normal"],
+            fontName="Helvetica-Bold",
+            fontSize=16,
+            leading=20,
+            alignment=1,
+            textColor=colors.HexColor("#0f172a"),
+        )
+        meta_style = ParagraphStyle(
+            "DocMeta",
+            parent=styles["Normal"],
+            fontName="Helvetica",
+            fontSize=8.5,
+            leading=12,
+            alignment=1,
+            textColor=colors.HexColor("#64748b"),
+        )
+        section_heading = ParagraphStyle(
+            "SecHeading",
+            parent=styles["Normal"],
+            fontName="Helvetica-Bold",
+            fontSize=10.5,
+            leading=14,
+            textColor=colors.HexColor("#1e293b"),
+        )
+        body_style = ParagraphStyle(
+            "BodyTextCustom",
+            parent=styles["Normal"],
+            fontName="Helvetica",
+            fontSize=8.5,
+            leading=12,
+            textColor=colors.HexColor("#334155"),
+        )
+        table_cell_style = ParagraphStyle(
+            "TableCell",
+            parent=styles["Normal"],
+            fontName="Helvetica",
+            fontSize=8,
+            leading=10,
+            textColor=colors.HexColor("#334155"),
+        )
+
+        header_data = [
+            [
+                Paragraph(
+                    f"PROPERTYPRO FINANCIAL & OCCUPANCY REPORT<br/><font color='#475569'>{property_obj.name}</font>",
+                    title_style,
+                )
+            ],
+            [
+                Paragraph(
+                    f"<b>Generated:</b> {datetime.now().strftime('%d %b %Y, %H:%M')} &nbsp;|&nbsp; <b>Range:</b> {date_heading}",
+                    meta_style,
+                )
+            ],
+        ]
+        header_table = Table(header_data, colWidths=[540])
+        header_table.setStyle(
+            TableStyle(
+                [
+                    ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+                ]
+            )
+        )
+        elements.append(header_table)
+        elements.append(Spacer(1, 8))
+        elements.append(
+            HRFlowable(
+                width="100%",
+                thickness=1,
+                color=colors.HexColor("#e2e8f0"),
+                spaceAfter=10,
+            )
+        )
+
+        elements.append(Paragraph("Financial Performance & Key Metrics", section_heading))
+        elements.append(Spacer(1, 4))
+
+        summary_data = [
+            ["Metric", "Amount (KSh)", "Performance Indicator", "Rate"],
+            ["Expected Revenue", f"{expected_revenue:,.2f}", "Collection Rate", f"{collection_rate:.2f}%"],
+            ["Collected Rent", f"{collected_rent:,.2f}", "Occupancy Rate", f"{occupancy_rate:.2f}%"],
+            ["Outstanding Rent", f"{outstanding_rent:,.2f}", "Profit Margin", f"{profit_margin:.2f}%"],
+            ["Operating Expenses", f"{total_expenses:,.2f}", "—", "—"],
+            ["Net Operating Income", f"{net_income:,.2f}", "—", "—"],
+        ]
+        summary_table = Table(summary_data, colWidths=[150, 120, 150, 120])
+        summary_table.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e3a8a")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 8),
+                    ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+                    ("ALIGN", (3, 0), (3, -1), "RIGHT"),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                    ("PADDING", (0, 0), (-1, -1), 4),
+                    ("BACKGROUND", (0, 5), (1, 5), colors.HexColor("#f1f5f9")),
+                    ("FONTNAME", (0, 5), (1, 5), "Helvetica-Bold"),
+                ]
+            )
+        )
+        elements.append(summary_table)
+        elements.append(Spacer(1, 10))
+
+        elements.append(Paragraph("Revenue and Expense Trend", section_heading))
+        elements.append(Spacer(1, 4))
+        elements.append(Image(chart_buffer, width=540, height=160))
+        elements.append(Spacer(1, 10))
+
+        elements.append(Paragraph("Occupancy & Property Structure", section_heading))
+        elements.append(Spacer(1, 4))
+
+        unit_table_data = [["Unit Type", "Units", "Tenants"]]
+        for item in unit_counts:
+            u_type = (
+                str(item["unit_type"]).replace("_", " ").title()
+                if item["unit_type"]
+                else "Standard"
+            )
+            unit_table_data.append(
+                [
+                    u_type,
+                    str(item["total_units"]),
+                    str(item["active_tenants"]),
+                ]
+            )
+        if len(unit_table_data) == 1:
+            unit_table_data.append(["No units registered", "0", "0"])
+
+        tenant_activity_data = [
+            ["Tenant Activity Metric", "Count"],
+            ["New Tenants Onboarded", str(new_tenants_count)],
+            ["Tenants Evacuated / Vacated", str(evacuated_tenants_count)],
+        ]
+
+        table_units = Table(unit_table_data, colWidths=[120, 70, 70])
+        table_units.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#334155")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 8),
+                    ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                    ("PADDING", (0, 0), (-1, -1), 4),
+                ]
+            )
+        )
+
+        table_tenants = Table(tenant_activity_data, colWidths=[180, 80])
+        table_tenants.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#334155")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 8),
+                    ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                    ("PADDING", (0, 0), (-1, -1), 4),
+                ]
+            )
+        )
+
+        side_by_side = Table([[table_units, table_tenants]], colWidths=[270, 270])
+        side_by_side.setStyle(
+            TableStyle(
+                [
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ]
+            )
+        )
+        elements.append(side_by_side)
+        elements.append(Spacer(1, 10))
+
+        elements.append(Paragraph("Property Expenses Breakdown", section_heading))
+        elements.append(Spacer(1, 4))
+
+        category_label_map = dict(Expense.Category.choices)
+        expense_table_data = [["Date", "Category / Funding", "Description", "Amount (KSh)"]]
+        for exp in expenses:
+            exp_date = (
+                exp.expense_date.strftime("%d %b %Y")
+                if getattr(exp, "expense_date", None)
+                else "—"
+            )
+            cat_str = category_label_map.get(
+                exp.category,
+                str(exp.category).replace("_", " ").title() if getattr(exp, "category", None) else "General",
+            )
+            fund_str = (
+                exp.get_funding_source_display()
+                if hasattr(exp, "get_funding_source_display")
+                else str(getattr(exp, "funding_source", "") or "")
+            )
+            cat_and_fund = Paragraph(
+                f"{cat_str}<br/><font size='7' color='#64748b'>{fund_str}</font>" if fund_str else cat_str,
+                table_cell_style,
+            )
+            desc = Paragraph(exp.title or exp.description or "—", table_cell_style)
+            amount_str = f"{exp.amount:,.2f}" if hasattr(exp, "amount") and exp.amount else "0.00"
+
+            expense_table_data.append([exp_date, cat_and_fund, desc, amount_str])
+
+        if len(expense_table_data) == 1:
+            expense_table_data.append(["—", "No recorded expenses", "—", "0.00"])
+
+        expense_table_data.append(["Total Property Expenses", "", "", f"{total_expenses:,.2f}"])
+
+        expense_table = Table(expense_table_data, colWidths=[80, 130, 210, 120])
+        expense_table.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e3a8a")),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, -1), 8),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("ALIGN", (3, 0), (3, -1), "RIGHT"),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                    ("PADDING", (0, 0), (-1, -1), 4),
+                    ("SPAN", (0, -1), (2, -1)),
+                    ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#f1f5f9")),
+                    ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+                ]
+            )
+        )
+        elements.append(expense_table)
+        elements.append(Spacer(1, 10))
+
+        elements.append(Paragraph("Management Summary", section_heading))
+        elements.append(Spacer(1, 4))
+        summary_text = (
+            f"The property generated <b>KSh {collected_rent:,.2f}</b> in verified collections during "
+            f"the reporting period ({date_heading}). Recorded expenses amounted to <b>KSh {total_expenses:,.2f}</b>, "
+            f"resulting in a net operating income (NOI) of <b>KSh {net_income:,.2f}</b>. The property achieved a "
+            f"collection rate of <b>{collection_rate:.2f}%</b>, an occupancy rate of <b>{occupancy_rate:.2f}%</b>, "
+            f"and an overall profit margin of <b>{profit_margin:.2f}%</b>."
+        )
+        elements.append(Paragraph(summary_text, body_style))
+
+        doc.build(elements)
+        pdf_buffer.seek(0)
+
+        filename = f"{property_obj.name.replace(' ', '_')}_Financial_Report.pdf"
+        response = HttpResponse(pdf_buffer.getvalue(), content_type="application/pdf")
+        response["Content-Disposition"] = f'inline; filename="{filename}"'
+        return response
+
+    except Exception as e:
+        messages.error(request, f"Failed to generate the PDF report: {str(e)}")
+        return redirect("property-analysis-detail", property_id=property_id)
+
+

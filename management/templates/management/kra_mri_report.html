@@ -1,0 +1,295 @@
+{% extends "management/base.html" %}
+{% load humanize %}
+
+{% block title %}KRA MRI Tax Report (7.5%) — PropertyPro{% endblock %}
+
+{% block extra_css %}
+<style>
+  .tabular-nums { font-variant-numeric: tabular-nums; }
+  .kpi-card .kpi-val { font-size: 1.15rem; font-weight: 700; }
+  .table-compact th,
+  .table-compact td { padding: 0.55rem 0.7rem; }
+  .history-panel { max-height: 540px; overflow-y: auto; }
+
+  @media print {
+    .no-print, .sidebar, .navbar, .btn, form.remit-form, .history-col { display: none !important; }
+    .card { border: 1px solid #dee2e6 !important; box-shadow: none !important; }
+    body { background: #fff !important; }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3 px-4">
+  <!-- Header -->
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+      <h1 class="h4 mb-0 fw-bold">KRA MRI Tax Report (7.5%)</h1>
+      <div class="small text-muted">
+        <strong>{{ period|date:"F Y" }}</strong> · Due 20th of next month (iTax/eRITS)
+      </div>
+    </div>
+
+    <div class="d-flex flex-wrap gap-2 no-print">
+      <a
+        href="?month={{ month_value }}{% if selected_property_id %}&property={{ selected_property_id }}{% endif %}{% if selected_status and selected_status != 'ALL' %}&status={{ selected_status }}{% endif %}&export=xlsx"
+        class="btn btn-sm btn-success"
+      >
+        Export Excel
+      </a>
+      <button type="button" onclick="window.print()" class="btn btn-sm btn-outline-dark">
+        Print / PDF
+      </button>
+      <form method="post" class="d-inline">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="sync">
+        <input type="hidden" name="month" value="{{ month_value }}">
+        {% if selected_property_id %}
+          <input type="hidden" name="property" value="{{ selected_property_id }}">
+        {% endif %}
+        <button type="submit" class="btn btn-sm btn-primary">Sync</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Filters + Guardrail -->
+  <div class="card border-0 shadow-sm mb-3 no-print">
+    <div class="card-body py-2 px-3">
+      <form method="get" class="row g-2 align-items-end">
+        <div class="col-md-3">
+          <label for="filter-month" class="form-label small text-muted mb-1">Month</label>
+          <input type="month" id="filter-month" name="month" value="{{ month_value }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-md-4">
+          <label for="filter-property" class="form-label small text-muted mb-1">Property</label>
+          <select id="filter-property" name="property" class="form-select form-select-sm">
+            <option value="">All Accessible Properties</option>
+            {% for prop in properties %}
+              <option value="{{ prop.pk }}" {% if selected_property_id == prop.pk|stringformat:"s" %}selected{% endif %}>
+                {{ prop.name }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-3">
+          <label for="filter-status" class="form-label small text-muted mb-1">Status</label>
+          <select id="filter-status" name="status" class="form-select form-select-sm">
+            <option value="ALL" {% if selected_status == "ALL" %}selected{% endif %}>All</option>
+            <option value="ACCRUED" {% if selected_status == "ACCRUED" %}selected{% endif %}>Accrued</option>
+            <option value="REMITTED" {% if selected_status == "REMITTED" %}selected{% endif %}>Remitted</option>
+          </select>
+        </div>
+        <div class="col-md-2 d-flex gap-1">
+          <button type="submit" class="btn btn-sm btn-dark w-100">Apply</button>
+          <a href="{% url 'management-kra-mri-report' %}" class="btn btn-sm btn-outline-secondary">Reset</a>
+        </div>
+      </form>
+
+      <details class="mt-2">
+        <summary class="small text-muted" style="cursor: pointer;">Accounting rule</summary>
+        <div class="small text-muted pt-1">
+          7.5% MRI applies to collected residential rent only; excludes refundable deposits, separate from Expenses, and hidden from tenant receipts.
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <!-- Split Workspace: Obligations & KPIs (Left) + Monthly History (Right) -->
+  <div class="row g-3 align-items-start">
+    <div class="col-lg-8">
+      <!-- Compact KPI Strip -->
+      <div class="row g-2 mb-3">
+        <div class="col-6 col-sm-4 col-xl">
+          <div class="card border-0 shadow-sm kpi-card h-100">
+            <div class="card-body py-2 px-3">
+              <div class="text-muted small">Gross Rent</div>
+              <div class="kpi-val tabular-nums">KSh {{ total_gross|floatformat:2|intcomma }}</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-6 col-sm-4 col-xl">
+          <div class="card border-0 shadow-sm kpi-card h-100">
+            <div class="card-body py-2 px-3">
+              <div class="text-muted small">MRI (7.5%)</div>
+              <div class="kpi-val tabular-nums text-primary">KSh {{ total_tax|floatformat:2|intcomma }}</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-6 col-sm-4 col-xl">
+          <div class="card border-0 shadow-sm kpi-card h-100">
+            <div class="card-body py-2 px-3">
+              <div class="text-muted small">Pending</div>
+              <div class="kpi-val tabular-nums text-warning">KSh {{ total_accrued_tax|floatformat:2|intcomma }}</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-6 col-xl">
+          <div class="card border-0 shadow-sm kpi-card h-100">
+            <div class="card-body py-2 px-3">
+              <div class="text-muted small">Remitted</div>
+              <div class="kpi-val tabular-nums text-success">KSh {{ total_remitted_tax|floatformat:2|intcomma }}</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-12 col-xl">
+          <div class="card border-0 shadow-sm kpi-card h-100">
+            <div class="card-body py-2 px-3">
+              <div class="text-muted small">Net Rent</div>
+              <div class="kpi-val tabular-nums">KSh {{ total_net|floatformat:2|intcomma }}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Selected Month Obligations -->
+      <div class="card border-0 shadow-sm">
+        <div class="card-header bg-white py-2 px-3 d-flex justify-content-between align-items-center">
+          <span class="fw-semibold small">Obligations · {{ period|date:"M Y" }}</span>
+          <span class="text-muted small">{{ rows|length }} propert{{ rows|length|pluralize:"y,ies" }}</span>
+        </div>
+
+        <div class="table-responsive">
+          <table class="table table-hover table-compact align-middle mb-0 tabular-nums">
+            <thead class="table-light small">
+              <tr>
+                <th>Property</th>
+                <th class="text-end">Gross</th>
+                <th class="text-end">Rate</th>
+                <th class="text-end">MRI Due</th>
+                <th class="text-end">Net</th>
+                <th>Status</th>
+                <th>PRN</th>
+                <th class="no-print" style="width: 220px;">Remittance</th>
+              </tr>
+            </thead>
+            <tbody class="small">
+              {% for row in rows %}
+                <tr>
+                  <td>
+                    <div class="fw-semibold">{{ row.property.name }}</div>
+                    <div class="text-muted">{{ row.property.city|default:"—" }}</div>
+                  </td>
+                  <td class="text-end">{{ row.gross_rent|floatformat:2|intcomma }}</td>
+                  <td class="text-end">{{ row.tax_rate_pct|floatformat:2 }}%</td>
+                  <td class="text-end fw-semibold">{{ row.tax_amount|floatformat:2|intcomma }}</td>
+                  <td class="text-end">{{ row.net_rent|floatformat:2|intcomma }}</td>
+                  <td>
+                    {% if row.status == "REMITTED" %}
+                      <span class="badge bg-success-subtle text-success border border-success-subtle">{{ row.status_display }}</span>
+                    {% else %}
+                      <span class="badge bg-warning-subtle text-dark border border-warning-subtle">{{ row.status_display }}</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    {% if row.prn_number %}
+                      <div class="fw-semibold">{{ row.prn_number }}</div>
+                      {% if row.remitted_at %}<div class="text-muted">{{ row.remitted_at|date:"d M Y" }}</div>{% endif %}
+                    {% else %}
+                      <span class="text-muted">—</span>
+                    {% endif %}
+                  </td>
+                  <td class="no-print">
+                    {% if can_remit_tax %}
+                      <form method="post" class="d-flex gap-1 remit-form">
+                        {% csrf_token %}
+                        <input type="hidden" name="action" value="mark_remitted">
+                        <input type="hidden" name="obligation_id" value="{{ row.obligation.pk }}">
+                        <input type="hidden" name="month" value="{{ month_value }}">
+                        {% if selected_property_id %}<input type="hidden" name="property" value="{{ selected_property_id }}">{% endif %}
+                        <input
+                          type="text"
+                          name="prn_number"
+                          value="{{ row.prn_number }}"
+                          placeholder="PRN"
+                          class="form-control form-control-sm"
+                          style="max-width: 110px;"
+                          required
+                        >
+                        <button type="submit" class="btn btn-sm btn-success text-nowrap">
+                          {% if row.status == "REMITTED" %}Update{% else %}Remit{% endif %}
+                        </button>
+                      </form>
+                    {% else %}
+                      <span class="text-muted">Admin / Accountant</span>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% empty %}
+                <tr>
+                  <td colspan="8" class="text-center py-4 text-muted">
+                    No obligations for {{ period|date:"F Y" }}.
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+            {% if rows %}
+              <tfoot class="table-light fw-bold small">
+                <tr>
+                  <td>Total</td>
+                  <td class="text-end">{{ total_gross|floatformat:2|intcomma }}</td>
+                  <td class="text-end">7.50%</td>
+                  <td class="text-end">{{ total_tax|floatformat:2|intcomma }}</td>
+                  <td class="text-end">{{ total_net|floatformat:2|intcomma }}</td>
+                  <td colspan="3"></td>
+                </tr>
+              </tfoot>
+            {% endif %}
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Side Panel: Monthly History -->
+    <div class="col-lg-4 history-col no-print">
+      <div class="card border-0 shadow-sm">
+        <div class="card-header bg-white py-2 px-3 d-flex justify-content-between align-items-center">
+          <div>
+            <div class="fw-semibold small">Monthly History ({{ monthly_history|length }})</div>
+            <div class="text-muted" style="font-size: 0.75rem;">
+              {% if selected_property %}{{ selected_property.name }}{% else %}All accessible properties{% endif %}
+            </div>
+          </div>
+          <button
+            class="btn btn-sm btn-outline-secondary py-0 px-2"
+            type="button"
+            data-bs-toggle="collapse"
+            data-bs-target="#monthlyHistoryCollapse"
+            aria-expanded="true"
+            aria-controls="monthlyHistoryCollapse"
+          >
+            Toggle
+          </button>
+        </div>
+
+        <div id="monthlyHistoryCollapse" class="collapse show history-panel">
+          <div class="list-group list-group-flush small tabular-nums">
+            {% for item in monthly_history %}
+              <a
+                href="?month={{ item.month_value }}{% if selected_property_id %}&property={{ selected_property_id }}{% endif %}{% if selected_status and selected_status != 'ALL' %}&status={{ selected_status }}{% endif %}"
+                class="list-group-item list-group-item-action py-2 px-3 {% if item.month_value == month_value %}active{% endif %}"
+              >
+                <div class="d-flex justify-content-between align-items-center">
+                  <span class="fw-semibold">{{ item.period|date:"M Y" }}</span>
+                  {% if item.status == "REMITTED" %}
+                    <span class="badge {% if item.month_value == month_value %}text-bg-light{% else %}bg-success-subtle text-success border border-success-subtle{% endif %}">Remitted</span>
+                  {% elif item.status == "ACCRUED" %}
+                    <span class="badge {% if item.month_value == month_value %}text-bg-warning{% else %}bg-warning-subtle text-dark border border-warning-subtle{% endif %}">Accrued</span>
+                  {% else %}
+                    <span class="badge {% if item.month_value == month_value %}text-bg-secondary{% else %}bg-secondary-subtle text-secondary border border-secondary-subtle{% endif %}">No Rent</span>
+                  {% endif %}
+                </div>
+                <div class="d-flex justify-content-between mt-1 {% if item.month_value == month_value %}text-white-50{% else %}text-muted{% endif %}">
+                  <span>Gross: {{ item.gross_rent|floatformat:0|intcomma }}</span>
+                  <span>MRI: <strong class="{% if item.month_value == month_value %}text-white{% else %}text-dark{% endif %}">{{ item.tax_amount|floatformat:0|intcomma }}</strong></span>
+                </div>
+              </a>
+            {% empty %}
+              <div class="text-center py-4 text-muted">No historical records.</div>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

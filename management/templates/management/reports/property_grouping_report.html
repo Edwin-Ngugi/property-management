@@ -1,0 +1,540 @@
+{% extends "management/base.html" %}
+
+{% block title %}Property Grouping Report | PropertyPro{% endblock %}
+
+{% block content %}
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+
+<style>
+    .pg-chart-box {
+        position: relative;
+        height: 260px;
+        width: 100%;
+    }
+    @media print {
+        .pg-chart-box {
+            height: 200px;
+        }
+        .no-print {
+            display: none !important;
+        }
+    }
+</style>
+
+<div class="container-fluid py-4">
+    <!-- Feedback Alerts -->
+    {% if messages %}
+    <div class="mb-3 no-print">
+        {% for message in messages %}
+            <div class="alert alert-{% if message.tags == 'error' %}danger{% elif message.tags == 'debug' %}secondary{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show py-2 px-3 small" role="alert">
+                {{ message }}
+                <button type="button" class="btn-close btn-sm" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <!-- Header -->
+    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2 no-print">
+        <div>
+            <h2 class="h3 fw-bold text-dark mb-1">Property Grouping Report</h2>
+            <p class="text-muted mb-0">Segment portfolio performance by property category, city/location, or unit type to identify top-yielding assets and vacancy bottlenecks.</p>
+        </div>
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="{% url 'report-property-statements' %}" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1">
+                <i class="bi bi-building"></i> Property Statements
+            </a>
+            <button type="button" onclick="window.print()" class="btn btn-primary btn-sm d-inline-flex align-items-center gap-2">
+                <i class="bi bi-printer"></i> Print / Save PDF
+            </button>
+        </div>
+    </div>
+
+    <!-- Dimension & Period Quick Switcher -->
+    <div class="d-flex justify-content-between align-items-center gap-2 mb-3 flex-wrap no-print">
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span class="small text-muted fw-semibold">Group By:</span>
+            <a href="?group_by=category{% if selected_property_id %}&property={{ selected_property_id }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}"
+               class="btn btn-sm {% if group_by == 'category' %}btn-dark{% else %}btn-outline-secondary{% endif %}">
+                <i class="bi bi-grid-1x2 me-1"></i> Property Category
+            </a>
+            <a href="?group_by=city{% if selected_property_id %}&property={{ selected_property_id }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}"
+               class="btn btn-sm {% if group_by == 'city' %}btn-dark{% else %}btn-outline-secondary{% endif %}">
+                <i class="bi bi-geo-alt me-1"></i> City / Location
+            </a>
+            <a href="?group_by=unit_type{% if selected_property_id %}&property={{ selected_property_id }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}"
+               class="btn btn-sm {% if group_by == 'unit_type' %}btn-dark{% else %}btn-outline-secondary{% endif %}">
+                <i class="bi bi-door-open me-1"></i> Unit Type
+            </a>
+        </div>
+
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span class="small text-muted fw-semibold">Period:</span>
+            <a href="?group_by={{ group_by }}{% if selected_property_id %}&property={{ selected_property_id }}{% endif %}&range=mtd"
+               class="btn btn-sm {% if quick_range == 'mtd' %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+                MTD
+            </a>
+            <a href="?group_by={{ group_by }}{% if selected_property_id %}&property={{ selected_property_id }}{% endif %}&range=ytd"
+               class="btn btn-sm {% if quick_range == 'ytd' %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+                YTD {{ today.year }}
+            </a>
+            <a href="?group_by={{ group_by }}{% if selected_property_id %}&property={{ selected_property_id }}{% endif %}&range=12m"
+               class="btn btn-sm {% if quick_range == '12m' %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+                Last 12M
+            </a>
+            <a href="?group_by={{ group_by }}{% if selected_property_id %}&property={{ selected_property_id }}{% endif %}"
+               class="btn btn-sm {% if not quick_range and not start_date and not end_date %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+                All Time
+            </a>
+        </div>
+    </div>
+
+    <!-- Filter Form -->
+    <div class="card border-0 shadow-sm mb-4 no-print">
+        <div class="card-body">
+            <form method="get" class="row g-3 align-items-end">
+                <div class="col-md-3">
+                    <label for="groupByFilter" class="form-label small fw-semibold text-muted">Grouping Dimension</label>
+                    <select name="group_by" id="groupByFilter" class="form-select form-select-sm">
+                        <option value="category" {% if group_by == "category" %}selected{% endif %}>Property Category</option>
+                        <option value="city" {% if group_by == "city" %}selected{% endif %}>City / Location</option>
+                        <option value="unit_type" {% if group_by == "unit_type" %}selected{% endif %}>Unit Type</option>
+                    </select>
+                </div>
+
+                <div class="col-md-3">
+                    <label for="propertyFilter" class="form-label small fw-semibold text-muted">Property Scope</label>
+                    <select name="property" id="propertyFilter" class="form-select form-select-sm">
+                        <option value="">All Accessible Properties</option>
+                        {% for prop in properties %}
+                            <option value="{{ prop.pk }}" {% if selected_property_id == prop.pk|stringformat:"s" %}selected{% endif %}>
+                                {{ prop.name }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="col-md-2">
+                    <label for="startDate" class="form-label small fw-semibold text-muted">From Date</label>
+                    <input type="date" name="start_date" id="startDate" value="{{ start_date }}" class="form-control form-control-sm">
+                </div>
+
+                <div class="col-md-2">
+                    <label for="endDate" class="form-label small fw-semibold text-muted">To Date</label>
+                    <input type="date" name="end_date" id="endDate" value="{{ end_date }}" class="form-control form-control-sm">
+                </div>
+
+                <div class="col-md-2 d-flex gap-2">
+                    <button type="submit" class="btn btn-primary btn-sm flex-grow-1">Apply</button>
+                    <a href="{% url 'report-property-grouping' %}" class="btn btn-outline-secondary btn-sm">Reset</a>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Printable Report Body -->
+    <div class="card border-0 shadow-sm">
+        <div class="card-body p-4">
+            <!-- Report Header -->
+            <div class="d-flex justify-content-between align-items-start border-bottom pb-3 mb-4 flex-wrap gap-2">
+                <div>
+                    <h4 class="fw-bold text-dark mb-1">
+                        PORTFOLIO GROUPING REPORT — BY {{ group_by_label|upper }}
+                        {% if selected_property %} ({{ selected_property.name }}){% endif %}
+                    </h4>
+                    <div class="text-muted small">
+                        As of <strong>{{ today|date:"d M Y" }}</strong>
+                        &nbsp;|&nbsp; Window:
+                        <strong>
+                            {% if start_date or end_date %}
+                                {{ start_date|default:"Beginning" }} to {{ end_date|default:"Present" }}
+                            {% else %}
+                                All Historical Data
+                            {% endif %}
+                        </strong>
+                    </div>
+                </div>
+                <div class="text-md-end small text-muted">
+                    <div>Segments: <strong>{{ group_rows|length }}</strong> &nbsp;|&nbsp; Properties: <strong>{{ total_properties_count }}</strong> &nbsp;|&nbsp; Units: <strong>{{ total_units }}</strong></div>
+                    <div>Portfolio Occupancy: <strong>{{ overall_occupancy }}%</strong> &nbsp;|&nbsp; Collection Rate: <strong>{{ overall_collection_rate }}%</strong></div>
+                </div>
+            </div>
+
+            <!-- Decision Callouts -->
+            <div class="row g-3 mb-4">
+                <div class="col-md-4">
+                    <div class="p-3 rounded border bg-light h-100">
+                        <div class="small fw-bold text-uppercase text-muted mb-1">
+                            <i class="bi bi-trophy text-success me-1"></i> Highest Net Income Segment
+                        </div>
+                        {% if top_noi_group %}
+                            <div class="fw-bold text-dark fs-6">{{ top_noi_group.label }}</div>
+                            <div class="small text-success fw-semibold">
+                                NOI: KSh {{ top_noi_group.net_income|floatformat:2 }} ({{ top_noi_group.revenue_share }}% of revenue)
+                            </div>
+                        {% else %}
+                            <div class="small text-muted">No segment data available.</div>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div class="col-md-4">
+                    <div class="p-3 rounded border bg-light h-100">
+                        <div class="small fw-bold text-uppercase text-muted mb-1">
+                            <i class="bi bi-door-open text-warning-emphasis me-1"></i> Lowest Occupancy Segment
+                        </div>
+                        {% if lowest_occ_group %}
+                            <div class="fw-bold text-dark fs-6">{{ lowest_occ_group.label }} — {{ lowest_occ_group.occupancy_rate }}%</div>
+                            <div class="small text-muted">
+                                {{ lowest_occ_group.vacant_units }} vacant of {{ lowest_occ_group.total_units }} unit(s) &bull; Leasing focus
+                            </div>
+                        {% else %}
+                            <div class="small text-muted">No unit occupancy data available.</div>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div class="col-md-4">
+                    <div class="p-3 rounded border bg-light h-100">
+                        <div class="small fw-bold text-uppercase text-muted mb-1">
+                            <i class="bi bi-speedometer2 text-primary me-1"></i> Portfolio Unit Yield
+                        </div>
+                        <div class="fw-bold text-dark fs-6">KSh {{ overall_rev_per_unit|floatformat:2 }} / unit</div>
+                        <div class="small text-muted">
+                            Monthly Rent Roll Potential: <strong class="text-dark">KSh {{ total_potential|floatformat:2 }}</strong>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Summary KPIs -->
+            <div class="row g-3 mb-4">
+                <div class="col-6 col-xl-2 col-md-4">
+                    <div class="p-3 bg-light rounded border h-100">
+                        <div class="small text-muted text-uppercase fw-semibold">Occupancy</div>
+                        <div class="fs-6 fw-bold text-primary mt-1">{{ overall_occupancy }}%</div>
+                        <div class="small text-muted mt-1">{{ total_occupied }}/{{ total_units }} occupied ({{ total_vacant }} vacant)</div>
+                    </div>
+                </div>
+                <div class="col-6 col-xl-2 col-md-4">
+                    <div class="p-3 bg-light rounded border h-100">
+                        <div class="small text-muted text-uppercase fw-semibold">Total Billed</div>
+                        <div class="fs-6 fw-bold text-dark mt-1">KSh {{ total_billed|floatformat:2 }}</div>
+                        <div class="small text-muted mt-1">Collection: {{ overall_collection_rate }}%</div>
+                    </div>
+                </div>
+                <div class="col-6 col-xl-2 col-md-4">
+                    <div class="p-3 bg-light rounded border h-100">
+                        <div class="small text-muted text-uppercase fw-semibold">Total Collected</div>
+                        <div class="fs-6 fw-bold text-success mt-1">KSh {{ total_collected|floatformat:2 }}</div>
+                        <div class="small text-muted mt-1">KSh {{ overall_rev_per_unit|floatformat:2 }}/unit</div>
+                    </div>
+                </div>
+                <div class="col-6 col-xl-3 col-md-6">
+                    <div class="p-3 bg-light rounded border h-100">
+                        <div class="small text-muted text-uppercase fw-semibold">Operating Expenses</div>
+                        <div class="fs-6 fw-bold text-danger mt-1">KSh {{ total_expenses|floatformat:2 }}</div>
+                        <div class="small text-muted mt-1">Expense Ratio: {{ overall_expense_ratio }}%</div>
+                    </div>
+                </div>
+                <div class="col-12 col-xl-3 col-md-6">
+                    <div class="p-3 bg-light rounded border h-100">
+                        <div class="small text-muted text-uppercase fw-semibold">Net Operating Income</div>
+                        <div class="fs-6 fw-bold {% if total_net_income >= 0 %}text-primary{% else %}text-danger{% endif %} mt-1">
+                            KSh {{ total_net_income|floatformat:2 }}
+                        </div>
+                        <div class="small text-muted mt-1">Uncollected Gap: KSh {{ total_uncollected|floatformat:2 }}</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Analytics Graphs Grid -->
+            <div class="row g-3 mb-4">
+                <!-- 1. Revenue, Expenses & NOI by Group -->
+                <div class="col-lg-6">
+                    <div class="border rounded p-3 bg-light h-100">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="small fw-bold text-uppercase text-muted">Collected, Expenses &amp; Net Income by {{ group_by_label }}</span>
+                            <span class="small text-muted">KSh</span>
+                        </div>
+                        <div class="pg-chart-box">
+                            <canvas id="pgFinancialChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 2. Revenue Share Doughnut -->
+                <div class="col-lg-6">
+                    <div class="border rounded p-3 bg-light h-100">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="small fw-bold text-uppercase text-muted">Collected Revenue Mix by {{ group_by_label }}</span>
+                            <span class="small text-muted">Portfolio Share</span>
+                        </div>
+                        <div class="pg-chart-box">
+                            <canvas id="pgShareChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3. Occupancy % vs Collection Rate % -->
+                <div class="col-lg-6">
+                    <div class="border rounded p-3 bg-light h-100">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="small fw-bold text-uppercase text-muted">Occupancy Rate vs. Collection Rate</span>
+                            <span class="small text-muted">0 – 100%</span>
+                        </div>
+                        <div class="pg-chart-box">
+                            <canvas id="pgRatesChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 4. Revenue per Unit Comparison -->
+                <div class="col-lg-6">
+                    <div class="border rounded p-3 bg-light h-100">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="small fw-bold text-uppercase text-muted">Collected Revenue per Unit by {{ group_by_label }}</span>
+                            <span class="small text-muted">Unit Yield (KSh)</span>
+                        </div>
+                        <div class="pg-chart-box">
+                            <canvas id="pgYieldChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {% if group_by == "unit_type" %}
+            <div class="alert alert-light border small text-muted py-2 px-3 mb-3">
+                <i class="bi bi-info-circle me-1"></i>
+                Operating expenses are recorded at the property level and prorated across unit types according to each unit type's share of units in that property.
+            </div>
+            {% endif %}
+
+            <!-- Segment Comparison Table -->
+            <div class="table-responsive">
+                <table class="table table-bordered table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>{{ group_by_label }}</th>
+                            <th class="text-end">Props</th>
+                            <th class="text-end">Units (Occ/Vac)</th>
+                            <th class="text-end">Occ. %</th>
+                            <th class="text-end">Billed (KSh)</th>
+                            <th class="text-end">Collected (KSh)</th>
+                            <th class="text-end">Rev. Share</th>
+                            <th class="text-end">Expenses (KSh)</th>
+                            <th class="text-end">Net Income (KSh)</th>
+                            <th class="text-end">Rev / Unit</th>
+                            <th class="text-end">Coll. %</th>
+                            <th>Signal</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in group_rows %}
+                        <tr>
+                            <td class="fw-bold text-dark">{{ row.label }}</td>
+                            <td class="text-end">{{ row.property_count }}</td>
+                            <td class="text-end">
+                                <strong>{{ row.total_units }}</strong>
+                                <span class="text-muted small">({{ row.occupied_units }}/{{ row.vacant_units }})</span>
+                            </td>
+                            <td class="text-end">{{ row.occupancy_rate }}%</td>
+                            <td class="text-end">{{ row.billed|floatformat:2 }}</td>
+                            <td class="text-end fw-semibold text-success">{{ row.collected|floatformat:2 }}</td>
+                            <td class="text-end">{{ row.revenue_share }}%</td>
+                            <td class="text-end text-danger">{{ row.expenses|floatformat:2 }}</td>
+                            <td class="text-end fw-bold {% if row.net_income >= 0 %}text-primary{% else %}text-danger{% endif %}">
+                                {{ row.net_income|floatformat:2 }}
+                            </td>
+                            <td class="text-end">{{ row.rev_per_unit|floatformat:2 }}</td>
+                            <td class="text-end">{{ row.collection_rate }}%</td>
+                            <td>
+                                <span class="badge border {{ row.signal_class }}">
+                                    {{ row.signal_label }}
+                                </span>
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="12" class="text-center py-5 text-muted">
+                                No properties or units found for the selected filters.
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    {% if group_rows %}
+                    <tfoot class="table-light fw-bold">
+                        <tr>
+                            <td>Portfolio Total</td>
+                            <td class="text-end">{{ total_properties_count }}</td>
+                            <td class="text-end">{{ total_units }} <span class="fw-normal small">({{ total_occupied }}/{{ total_vacant }})</span></td>
+                            <td class="text-end">{{ overall_occupancy }}%</td>
+                            <td class="text-end">{{ total_billed|floatformat:2 }}</td>
+                            <td class="text-end text-success">{{ total_collected|floatformat:2 }}</td>
+                            <td class="text-end">100.0%</td>
+                            <td class="text-end text-danger">{{ total_expenses|floatformat:2 }}</td>
+                            <td class="text-end {% if total_net_income >= 0 %}text-primary{% else %}text-danger{% endif %}">
+                                {{ total_net_income|floatformat:2 }}
+                            </td>
+                            <td class="text-end">{{ overall_rev_per_unit|floatformat:2 }}</td>
+                            <td class="text-end">{{ overall_collection_rate }}%</td>
+                            <td>—</td>
+                        </tr>
+                    </tfoot>
+                    {% endif %}
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        if (typeof Chart === "undefined") {
+            return;
+        }
+
+        const labels = {{ chart_labels|safe }};
+        const collected = {{ chart_collected|safe }};
+        const expenses = {{ chart_expenses|safe }};
+        const netIncome = {{ chart_net_income|safe }};
+        const occupancy = {{ chart_occupancy|safe }};
+        const collectionRate = {{ chart_collection_rate|safe }};
+        const revPerUnit = {{ chart_rev_per_unit|safe }};
+
+        function mountChart(canvasId, config) {
+            const canvas = document.getElementById(canvasId);
+            if (!canvas) return;
+            const existing = Chart.getChart(canvas);
+            if (existing) existing.destroy();
+            new Chart(canvas, config);
+        }
+
+        // 1. Collected, Expenses & Net Income
+        mountChart("pgFinancialChart", {
+            type: "bar",
+            data: {
+                labels: labels,
+                datasets: [
+                    {
+                        label: "Collected (KSh)",
+                        data: collected,
+                        backgroundColor: "rgba(25, 135, 84, 0.78)",
+                        borderColor: "rgb(25, 135, 84)",
+                        borderWidth: 1
+                    },
+                    {
+                        label: "Expenses (KSh)",
+                        data: expenses,
+                        backgroundColor: "rgba(220, 53, 69, 0.78)",
+                        borderColor: "rgb(220, 53, 69)",
+                        borderWidth: 1
+                    },
+                    {
+                        type: "line",
+                        label: "Net Income (KSh)",
+                        data: netIncome,
+                        borderColor: "rgb(13, 110, 253)",
+                        backgroundColor: "rgba(13, 110, 253, 0.15)",
+                        borderWidth: 2.5,
+                        tension: 0.2,
+                        fill: false
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: { y: { beginAtZero: true } }
+            }
+        });
+
+        // 2. Revenue Share Doughnut
+        mountChart("pgShareChart", {
+            type: "doughnut",
+            data: {
+                labels: labels,
+                datasets: [{
+                    data: collected,
+                    backgroundColor: [
+                        "rgba(13, 110, 253, 0.8)",
+                        "rgba(25, 135, 84, 0.8)",
+                        "rgba(217, 119, 6, 0.8)",
+                        "rgba(111, 66, 193, 0.8)",
+                        "rgba(13, 202, 240, 0.8)",
+                        "rgba(220, 53, 69, 0.8)",
+                        "rgba(108, 117, 125, 0.8)"
+                    ],
+                    borderWidth: 1
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: "right" }
+                }
+            }
+        });
+
+        // 3. Occupancy Rate vs Collection Rate
+        mountChart("pgRatesChart", {
+            type: "bar",
+            data: {
+                labels: labels,
+                datasets: [
+                    {
+                        label: "Occupancy Rate (%)",
+                        data: occupancy,
+                        backgroundColor: "rgba(13, 110, 253, 0.75)",
+                        borderColor: "rgb(13, 110, 253)",
+                        borderWidth: 1
+                    },
+                    {
+                        label: "Collection Rate (%)",
+                        data: collectionRate,
+                        backgroundColor: "rgba(25, 135, 84, 0.75)",
+                        borderColor: "rgb(25, 135, 84)",
+                        borderWidth: 1
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        max: 100,
+                        ticks: { callback: function (v) { return v + "%"; } }
+                    }
+                }
+            }
+        });
+
+        // 4. Revenue per Unit
+        mountChart("pgYieldChart", {
+            type: "bar",
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: "Collected Revenue / Unit (KSh)",
+                    data: revPerUnit,
+                    backgroundColor: "rgba(111, 66, 193, 0.78)",
+                    borderColor: "rgb(111, 66, 193)",
+                    borderWidth: 1
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: { y: { beginAtZero: true } }
+            }
+        });
+    });
+</script>
+{% endblock %}

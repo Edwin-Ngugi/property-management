@@ -1,0 +1,262 @@
+{% extends "management/base.html" %}
+{% load humanize %}
+
+{% block title %}Water Meter Readings — {{ property.name }}{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-4">
+    <!-- Page Header -->
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+        <div>
+            <h1 class="h4 fw-bold text-dark mb-1">Water Meter Readings &mdash; {{ property.name }}</h1>
+            <div class="d-flex flex-wrap align-items-center gap-2 text-muted small">
+                <span>
+                    Billing Mode:
+                    <strong class="text-dark">{{ property.get_water_billing_mode_display }}</strong>
+                </span>
+                <span>&bull;</span>
+                <span>
+                    Rate:
+                    <strong class="text-dark">KSh {{ rate_per_unit|floatformat:2|intcomma }} / unit</strong>
+                </span>
+            </div>
+        </div>
+        <a href="{% url 'property-detail' property.pk %}" class="btn btn-outline-secondary btn-sm">
+            &larr; Back to Property
+        </a>
+    </div>
+
+    {% if property.water_billing_mode == "INCLUDED_IN_RENT" %}
+        <div class="alert alert-warning d-flex align-items-center justify-content-between flex-wrap gap-2 shadow-sm" role="alert">
+            <div class="small">
+                <strong>Notice:</strong> This property is currently set to <strong>{{ property.get_water_billing_mode_display }}</strong>.
+                Generating metered water invoices may duplicate charges if water is already included in rent.
+            </div>
+        </div>
+    {% endif %}
+
+    {% if messages %}
+        {% for message in messages %}
+            <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show shadow-sm" role="alert">
+                {{ message }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        {% endfor %}
+    {% endif %}
+
+    <!-- Month & Due Date Filter -->
+    <form method="get" class="card card-body border-0 shadow-sm mb-4">
+        <div class="row g-3 align-items-end">
+            <div class="col-sm-6 col-md-4">
+                <label for="filterBillingMonth" class="form-label fw-semibold small mb-1">Billing Month</label>
+                <input
+                    type="date"
+                    id="filterBillingMonth"
+                    name="billing_month"
+                    value="{{ billing_month_value }}"
+                    class="form-control form-control-sm"
+                >
+            </div>
+            <div class="col-sm-6 col-md-4">
+                <label for="filterDueDate" class="form-label fw-semibold small mb-1">Invoice Due Date</label>
+                <input
+                    type="date"
+                    id="filterDueDate"
+                    name="due_date"
+                    value="{{ due_date_value }}"
+                    class="form-control form-control-sm"
+                >
+            </div>
+            <div class="col-sm-12 col-md-4">
+                <button type="submit" class="btn btn-outline-primary btn-sm px-3 fw-semibold">
+                    Load Month Sheet
+                </button>
+            </div>
+        </div>
+    </form>
+
+    <!-- Readings & Invoice Generation Sheet -->
+    <form method="post" id="waterReadingsForm" class="card border-0 shadow-sm">
+        {% csrf_token %}
+        <input type="hidden" name="billing_month" value="{{ billing_month_value }}">
+        <input type="hidden" name="due_date" value="{{ due_date_value }}">
+
+        <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2 py-3 border-bottom">
+            <div>
+                <span class="fw-semibold text-dark">Active Units &mdash; {{ billing_month_label }}</span>
+                <div class="text-muted small">Leave current reading blank to skip a unit</div>
+            </div>
+            {% if reading_rows %}
+                <span class="badge bg-light text-dark border">
+                    {{ reading_rows|length }} Active Lease{{ reading_rows|length|pluralize }}
+                </span>
+            {% endif %}
+        </div>
+
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0" id="waterReadingsTable" data-rate="{{ rate_per_unit }}">
+                <thead class="table-light small text-uppercase text-muted">
+                    <tr>
+                        <th class="ps-3">Unit</th>
+                        <th>Tenant</th>
+                        <th style="width: 155px;">Previous Reading</th>
+                        <th style="width: 165px;">Current Reading</th>
+                        <th class="text-end" style="width: 135px;">Units Used</th>
+                        <th class="text-end" style="width: 160px;">Est. Amount (KSh)</th>
+                        <th class="pe-3" style="width: 190px;">Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in reading_rows %}
+                        <tr class="meter-row">
+                            <td class="ps-3 fw-semibold text-dark">{{ row.unit_number }}</td>
+                            <td>{{ row.tenant_name }}</td>
+                            <td>
+                                <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    name="prev_{{ row.lease.id }}"
+                                    value="{{ row.previous_reading|floatformat:2 }}"
+                                    class="form-control form-control-sm prev-input"
+                                    {% if row.existing_invoice %}disabled{% endif %}
+                                >
+                            </td>
+                            <td>
+                                <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    name="curr_{{ row.lease.id }}"
+                                    value="{{ row.submitted_current }}"
+                                    placeholder="Enter reading"
+                                    class="form-control form-control-sm curr-input"
+                                    {% if row.existing_invoice %}disabled{% endif %}
+                                >
+                            </td>
+                            <td class="text-end units-preview text-muted">
+                                {% if row.existing_invoice and row.existing_invoice.units_consumed is not None %}
+                                    {{ row.existing_invoice.units_consumed|floatformat:2 }}
+                                {% else %}
+                                    0.00
+                                {% endif %}
+                            </td>
+                            <td class="text-end amount-preview fw-semibold">
+                                {% if row.existing_invoice %}
+                                    {{ row.existing_invoice.amount_due|floatformat:2|intcomma }}
+                                {% else %}
+                                    0.00
+                                {% endif %}
+                            </td>
+                            <td class="pe-3">
+                                {% if row.existing_invoice %}
+                                    <span class="badge bg-success-subtle text-success border border-success-subtle">
+                                        Billed ({{ row.existing_invoice.invoice_number }})
+                                    </span>
+                                {% else %}
+                                    <span class="badge bg-light text-muted border">Pending</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="7" class="text-center text-muted py-5">
+                                <div class="fw-medium mb-1">No active leases found for {{ property.name }}.</div>
+                                <div class="small">Units must have an active lease before water meter readings can be billed.</div>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        {% if reading_rows %}
+            <div class="card-footer bg-white d-flex justify-content-between align-items-center flex-wrap gap-2 py-3">
+                <div class="small text-muted">
+                    Estimated Total: <strong class="text-dark" id="totalEstAmount">KSh 0.00</strong>
+                </div>
+                <div class="d-flex gap-2">
+                    <a href="{% url 'property-detail' property.pk %}" class="btn btn-light btn-sm border">
+                        Cancel
+                    </a>
+                    <button type="submit" class="btn btn-primary btn-sm px-3 fw-semibold">
+                        Generate Water Invoices
+                    </button>
+                </div>
+            </div>
+        {% endif %}
+    </form>
+</div>
+
+<script>
+(function () {
+    const table = document.getElementById("waterReadingsTable");
+    if (!table) return;
+
+    const rate = parseFloat(table.dataset.rate || "0") || 0;
+    const totalEl = document.getElementById("totalEstAmount");
+
+    function formatMoney(num) {
+        return num.toLocaleString("en-KE", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        });
+    }
+
+    function recalcRow(row) {
+        const prevEl = row.querySelector(".prev-input");
+        const currEl = row.querySelector(".curr-input");
+        const unitsEl = row.querySelector(".units-preview");
+        const amtEl = row.querySelector(".amount-preview");
+
+        if (!currEl || !unitsEl || !amtEl) return 0;
+
+        if (currEl.disabled) {
+            const rawExisting = (amtEl.textContent || "0").replace(/,/g, "").trim();
+            return parseFloat(rawExisting) || 0;
+        }
+
+        const rawCurr = currEl.value.trim();
+        if (rawCurr === "") {
+            unitsEl.textContent = "0.00";
+            amtEl.textContent = "0.00";
+            return 0;
+        }
+
+        const prev = parseFloat(prevEl ? prevEl.value : "0") || 0;
+        const curr = parseFloat(rawCurr);
+        if (Number.isNaN(curr)) {
+            unitsEl.textContent = "0.00";
+            amtEl.textContent = "0.00";
+            return 0;
+        }
+
+        const diff = Math.max(curr - prev, 0);
+        const estAmount = diff * rate;
+
+        unitsEl.textContent = diff.toFixed(2);
+        amtEl.textContent = formatMoney(estAmount);
+        return estAmount;
+    }
+
+    function recalcAll() {
+        let total = 0;
+        table.querySelectorAll(".meter-row").forEach((row) => {
+            total += recalcRow(row);
+        });
+        if (totalEl) {
+            totalEl.textContent = "KSh " + formatMoney(total);
+        }
+    }
+
+    table.querySelectorAll(".meter-row").forEach((row) => {
+        const prevEl = row.querySelector(".prev-input");
+        const currEl = row.querySelector(".curr-input");
+        if (prevEl) prevEl.addEventListener("input", recalcAll);
+        if (currEl) currEl.addEventListener("input", recalcAll);
+    });
+
+    recalcAll();
+})();
+</script>
+{% endblock %}

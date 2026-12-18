@@ -1,0 +1,426 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Expenses &amp; Payroll | PropertyPro</title>
+    <link rel="stylesheet" href="{% static 'accounting/css/payments.css' %}">
+</head>
+<body>
+
+<div class="dashboard">
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+        <div class="logo">
+            <div class="logo-icon">PM</div>
+            <div>
+                <h2>PropertyPro</h2>
+                <span>Accounting Module</span>
+            </div>
+        </div>
+
+        <nav>
+            <a href="{% url 'accounting-dashboard' %}" class="nav-item">
+                <span class="icon">▣</span>
+                Dashboard
+            </a>
+
+            <a href="{% url 'accounting-invoices' %}" class="nav-item">
+                <span class="icon">▤</span>
+                Invoices
+            </a>
+
+            <a href="{% url 'accounting-payments' %}" class="nav-item">
+                <span class="icon">₿</span>
+                Payments
+            </a>
+
+            <a href="{% url 'accounting-expenses' %}" class="nav-item active">
+                <span class="icon">⇄</span>
+                Expenses
+            </a>
+
+            <a href="{% url 'accounting-reports' %}" class="nav-item">
+                <span class="icon">▥</span>
+                Reports
+            </a>
+        </nav>
+
+        <div class="sidebar-bottom">
+            <a href="{% url 'accountant-logout' %}" class="nav-item logout">
+                <span class="icon">↪</span>
+                Logout
+            </a>
+        </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <main class="main-content">
+
+        <!-- TOP BAR -->
+        <header class="topbar">
+            <div>
+                <h1>Expenses &amp; Payroll</h1>
+                <p>Allocate employee salaries, allowances, and operational reimbursements</p>
+            </div>
+
+            <div class="user-section">
+                <div class="user-info">
+                    <strong>{{ request.user.username }}</strong>
+                    <span>Accountant</span>
+                </div>
+                <div class="avatar">
+                    {{ request.user.username|first|upper }}
+                </div>
+            </div>
+        </header>
+
+        {% if messages %}
+        <div style="margin-bottom: 16px;">
+            {% for message in messages %}
+                <div style="padding: 10px 14px; border-radius: 8px; margin-bottom: 8px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; font-size: 13px;">
+                    {{ message }}
+                </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        <!-- ACTION BAR -->
+        <section class="action-bar" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+            <div>
+                <h2>Expense Allocations</h2>
+                <p>Track outgoing staff payments and property-allocated expenses</p>
+            </div>
+
+            <button
+                type="button"
+                onclick="openExpenseModal()"
+                style="background: #2563eb; color: #fff; border: none; padding: 10px 16px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;">
+                + Allocate Expense / Payment
+            </button>
+        </section>
+
+        <!-- SUMMARY CARDS -->
+        <section class="summary-cards">
+            <div class="summary-card">
+                <div class="summary-icon">💸</div>
+                <div>
+                    <span>Total Paid Out</span>
+                    <strong>KSh {{ total_paid|floatformat:2 }}</strong>
+                </div>
+            </div>
+
+            <div class="summary-card">
+                <div class="summary-icon">⏳</div>
+                <div>
+                    <span>Pending Payouts</span>
+                    <strong>KSh {{ total_pending|floatformat:2 }}</strong>
+                </div>
+            </div>
+
+            <div class="summary-card">
+                <div class="summary-icon">👤</div>
+                <div>
+                    <span>Salaries Disbursed</span>
+                    <strong>KSh {{ payroll_total|floatformat:2 }}</strong>
+                </div>
+            </div>
+
+            <div class="summary-card">
+                <div class="summary-icon">▤</div>
+                <div>
+                    <span>Allocation Records</span>
+                    <strong>{{ total_count }}</strong>
+                </div>
+            </div>
+        </section>
+
+        <!-- FILTERS -->
+        <form method="get" class="filters">
+            <div class="search-box">
+                <input
+                    type="text"
+                    name="q"
+                    value="{{ filters.q }}"
+                    placeholder="Search reference, employee, receipt or notes...">
+            </div>
+
+            <select name="category" onchange="this.form.submit()">
+                <option value="">All Categories</option>
+                {% for code, label in category_choices %}
+                    <option value="{{ code }}" {% if filters.category == code %}selected{% endif %}>
+                        {{ label }}
+                    </option>
+                {% endfor %}
+            </select>
+
+            <select name="property" onchange="this.form.submit()">
+                <option value="">All Properties</option>
+                {% for prop in properties %}
+                    <option value="{{ prop.id }}" {% if filters.property == prop.id|stringformat:"s" %}selected{% endif %}>
+                        {{ prop.name }}
+                    </option>
+                {% endfor %}
+            </select>
+
+            <select name="status" onchange="this.form.submit()">
+                <option value="">All Statuses</option>
+                <option value="PAID" {% if filters.status == "PAID" %}selected{% endif %}>Paid</option>
+                <option value="PENDING" {% if filters.status == "PENDING" %}selected{% endif %}>Pending</option>
+            </select>
+
+            <button
+                type="submit"
+                style="background: #1f2937; color: #fff; border: none; padding: 9px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;">
+                Filter
+            </button>
+        </form>
+
+        <!-- EXPENSE TABLE -->
+        <section class="panel">
+            <div class="panel-header">
+                <div>
+                    <h2>Employee Expenses &amp; Payout Ledger</h2>
+                    <p>Showing {{ total_count }} record(s)</p>
+                </div>
+            </div>
+
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Reference</th>
+                            <th>Employee</th>
+                            <th>Category</th>
+                            <th>Property / Cost Center</th>
+                            <th>Amount</th>
+                            <th>Method &amp; Ref</th>
+                            <th>Date</th>
+                            <th>Status</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for exp in expenses %}
+                        <tr>
+                            <td><strong>{{ exp.reference }}</strong></td>
+                            <td>
+                                {{ exp.employee.get_full_name|default:exp.employee.username }}
+                                {% if exp.notes %}
+                                    <div style="font-size: 11px; color: #6b7280;">{{ exp.notes|truncatechars:45 }}</div>
+                                {% endif %}
+                            </td>
+                            <td>{{ exp.get_category_display }}</td>
+                            <td>{{ exp.property.name|default:"General / Company-Wide" }}</td>
+                            <td><strong>KSh {{ exp.amount|floatformat:2 }}</strong></td>
+                            <td>
+                                {{ exp.get_payment_method_display }}
+                                {% if exp.transaction_code %}
+                                    <div style="font-size: 11px; color: #6b7280;">{{ exp.transaction_code }}</div>
+                                {% endif %}
+                            </td>
+                            <td>{{ exp.payment_date|date:"Y-m-d" }}</td>
+                            <td>
+                                <span class="status {% if exp.status == 'PAID' %}completed{% else %}pending{% endif %}">
+                                    {{ exp.get_status_display }}
+                                </span>
+                            </td>
+                            <td>
+                                {% if exp.status == "PENDING" %}
+                                    <form method="post" style="display:inline;">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="action" value="mark_paid">
+                                        <input type="hidden" name="expense_id" value="{{ exp.id }}">
+                                        <button
+                                            type="submit"
+                                            style="background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer;">
+                                            Mark Paid
+                                        </button>
+                                    </form>
+                                {% else %}
+                                    <span style="font-size: 12px; color: #9ca3af;">Settled</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="9" class="empty-state">
+                                No employee expenses or payments allocated yet.
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+    </main>
+</div>
+
+<!-- ALLOCATE EXPENSE MODAL -->
+<div id="allocate-expense-modal" class="modal-overlay">
+    <div class="modal">
+        <div class="modal-header">
+            <div>
+                <h2>Allocate Employee Expense / Payment</h2>
+                <p>Record salary, allowance, or staff reimbursement</p>
+            </div>
+            <button type="button" class="modal-close" onclick="closeExpenseModal()">&times;</button>
+        </div>
+
+        <form method="post" action="{% url 'accounting-expenses' %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="create">
+
+            <div class="modal-body" style="display: grid; gap: 12px;">
+                <div>
+                    <label for="exp-employee" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">
+                        Employee *
+                    </label>
+                    <select id="exp-employee" name="employee" required style="width: 100%; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff;">
+                        <option value="">-- Select Employee --</option>
+                        {% for emp in employees %}
+                            <option value="{{ emp.id }}">
+                                {{ emp.get_full_name|default:emp.username }}{% if emp.role %} ({{ emp.role }}){% endif %}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px;">
+                    <div>
+                        <label for="exp-category" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">
+                            Category *
+                        </label>
+                        <select id="exp-category" name="category" style="width: 100%; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff;">
+                            {% for code, label in category_choices %}
+                                <option value="{{ code }}">{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div>
+                        <label for="exp-property" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">
+                            Allocate to Property
+                        </label>
+                        <select id="exp-property" name="property" style="width: 100%; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff;">
+                            <option value="">General / Company-Wide</option>
+                            {% for prop in properties %}
+                                <option value="{{ prop.id }}">{{ prop.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px;">
+                    <div>
+                        <label for="exp-amount" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">
+                            Amount (KSh) *
+                        </label>
+                        <input
+                            type="number"
+                            id="exp-amount"
+                            name="amount"
+                            step="0.01"
+                            min="0.01"
+                            required
+                            placeholder="e.g. 15000.00"
+                            style="width: 100%; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px;">
+                    </div>
+
+                    <div>
+                        <label for="exp-date" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">
+                            Payment Date *
+                        </label>
+                        <input
+                            type="date"
+                            id="exp-date"
+                            name="payment_date"
+                            value="{% now 'Y-m-d' %}"
+                            required
+                            style="width: 100%; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px;">
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px;">
+                    <div>
+                        <label for="exp-method" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">
+                            Payment Method
+                        </label>
+                        <select id="exp-method" name="payment_method" style="width: 100%; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff;">
+                            {% for code, label in method_choices %}
+                                <option value="{{ code }}">{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div>
+                        <label for="exp-status" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">
+                            Status
+                        </label>
+                        <select id="exp-status" name="status" style="width: 100%; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff;">
+                            <option value="PAID">Paid</option>
+                            <option value="PENDING">Pending Payout</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div>
+                    <label for="exp-code" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">
+                        Transaction / Receipt Reference
+                    </label>
+                    <input
+                        type="text"
+                        id="exp-code"
+                        name="transaction_code"
+                        placeholder="e.g. SJK94L2P10 or bank ref"
+                        style="width: 100%; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px;">
+                </div>
+
+                <div>
+                    <label for="exp-notes" style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">
+                        Notes / Description
+                    </label>
+                    <textarea
+                        id="exp-notes"
+                        name="notes"
+                        rows="2"
+                        placeholder="e.g. December caretaker salary or plumbing transport"
+                        style="width: 100%; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px;"></textarea>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button type="button" class="cancel-button" onclick="closeExpenseModal()">Cancel</button>
+                <button
+                    type="submit"
+                    style="background: #2563eb; color: #fff; border: none; padding: 9px 16px; border-radius: 8px; font-weight: 600; cursor: pointer;">
+                    Save Allocation
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+    function openExpenseModal() {
+        const modal = document.getElementById("allocate-expense-modal");
+        if (modal) modal.classList.add("active");
+    }
+
+    function closeExpenseModal() {
+        const modal = document.getElementById("allocate-expense-modal");
+        if (modal) modal.classList.remove("active");
+    }
+
+    document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") {
+            closeExpenseModal();
+        }
+    });
+</script>
+
+</body>
+</html>
