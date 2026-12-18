@@ -195,6 +195,51 @@
         }
 
         /* =========================================================
+           MOBILE FORM & ACTION BUTTON GUARDRAILS
+           ========================================================= */
+        @media (max-width: 767.98px) {
+            .management-content {
+                padding: 0.75rem 0.65rem;
+            }
+
+            /* Let cards/forms use the full phone width instead of squeezing */
+            .management-content :is(.card, .form-card, .panel, form) {
+                width: 100%;
+                max-width: 100%;
+            }
+
+            .management-content :is(.card-body, .form-card-body, .expense-form-body) {
+                padding: 1rem 0.85rem !important;
+            }
+
+            /* Ensure inputs, selects, and textareas fill the available width */
+            .management-content :is(input, select, textarea, .form-control, .form-select) {
+                width: 100%;
+                max-width: 100%;
+                font-size: 16px;
+            }
+
+            /* Keep multi-line placeholders readable */
+            .management-content textarea {
+                min-height: 110px;
+            }
+
+            /* Stack Cancel / Save buttons cleanly at full width */
+            .management-content :is(.form-actions, .btn-group-actions, .modal-footer) {
+                display: flex;
+                flex-direction: column-reverse;
+                gap: 0.65rem;
+                width: 100%;
+            }
+
+            .management-content :is(.form-actions, .btn-group-actions, .modal-footer) :is(a, button, .btn) {
+                width: 100%;
+                justify-content: center;
+                white-space: nowrap;
+            }
+        }
+
+        /* =========================================================
            SIDEBAR REPORTS DROPDOWN STYLING
            ========================================================= */
         .management-nav-group {
