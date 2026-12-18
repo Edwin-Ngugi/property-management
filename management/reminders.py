@@ -1,23 +1,133 @@
 from decimal import Decimal
+from io import BytesIO
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
-from django.core.mail import send_mail
+from django.core.mail import EmailMessage
 from django.db.models import DecimalField, ExpressionWrapper, F, Q, Value
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.views.decorators.http import require_POST
-from .access import management_access_required
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from properties.models import RentInvoice, Tenant
+
+from .access import management_access_required
 from .models import Notification
-from .views import management_access_required
 
 
-def _send_reminder_email(to_email: str, subject: str, body_text: str) -> tuple[bool, str]:
-    """Sends a rent reminder email via Django's configured email backend."""
+def _invoice_balance(inv: RentInvoice) -> Decimal:
+    """Computes outstanding balance on a RentInvoice instance."""
+    if hasattr(inv, "remaining_balance") and inv.remaining_balance is not None:
+        return Decimal(str(inv.remaining_balance))
+    if hasattr(inv, "balance") and inv.balance is not None:
+        return Decimal(str(inv.balance))
+    due = Decimal(str(getattr(inv, "amount_due", None) or "0.00"))
+    paid = Decimal(str(getattr(inv, "amount_paid", None) or "0.00"))
+    return due - paid
+
+
+def _build_invoice_pdf_bytes(
+    *,
+    property_name: str,
+    unit_phrase: str,
+    tenant_name: str,
+    invoices: list,
+    total_balance: Decimal,
+    single_invoice: bool = False,
+) -> bytes:
+    """Generates a PDF invoice or statement in memory and returns raw PDF bytes."""
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=36,
+        leftMargin=36,
+        topMargin=36,
+        bottomMargin=36,
+    )
+    styles = getSampleStyleSheet()
+    elements = []
+
+    doc_title = "RENT INVOICE" if single_invoice else "RENT ARREARS STATEMENT"
+    elements.append(Paragraph(f"<b>{property_name}</b>", styles["Title"]))
+    elements.append(Paragraph(doc_title, styles["Heading3"]))
+    elements.append(Spacer(1, 10))
+
+    elements.append(Paragraph(f"<b>Tenant:</b> {tenant_name}", styles["Normal"]))
+    unit_clean = unit_phrase.strip(" ()")
+    if unit_clean:
+        elements.append(Paragraph(f"<b>Unit:</b> {unit_clean}", styles["Normal"]))
+    elements.append(Spacer(1, 14))
+
+    table_data = [
+        ["Invoice No.", "Due Date", "Amount Due (KSh)", "Paid (KSh)", "Balance (KSh)"]
+    ]
+    for inv in invoices:
+        inv_ref = inv.invoice_number or f"INV-{inv.id}"
+        due_str = inv.due_date.strftime("%d %b %Y") if inv.due_date else "ASAP"
+        due_amt = Decimal(str(getattr(inv, "amount_due", None) or "0.00"))
+        paid_amt = Decimal(str(getattr(inv, "amount_paid", None) or "0.00"))
+        bal = _invoice_balance(inv)
+        table_data.append(
+            [
+                inv_ref,
+                due_str,
+                f"{due_amt:,.2f}",
+                f"{paid_amt:,.2f}",
+                f"{bal:,.2f}",
+            ]
+        )
+
+    table_data.append(["", "", "", "Total Due:", f"KSh {total_balance:,.2f}"])
+
+    table = Table(table_data, colWidths=[125, 85, 105, 95, 113])
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f172a")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 9),
+                ("ALIGN", (2, 0), (-1, -1), "RIGHT"),
+                ("BOTTOMPADDING", (0, 0), (-1, 0), 8),
+                ("TOPPADDING", (0, 0), (-1, 0), 8),
+                ("GRID", (0, 0), (-1, -2), 0.5, colors.HexColor("#cbd5e1")),
+                ("FONTNAME", (3, -1), (-1, -1), "Helvetica-Bold"),
+                ("LINEABOVE", (0, -1), (-1, -1), 1, colors.HexColor("#0f172a")),
+                ("TOPPADDING", (0, -1), (-1, -1), 8),
+            ]
+        )
+    )
+    elements.append(table)
+    elements.append(Spacer(1, 18))
+
+    elements.append(
+        Paragraph(
+            "Please arrange payment at your earliest convenience. "
+            "Contact property management if you have already settled this balance.",
+            styles["Normal"],
+        )
+    )
+
+    doc.build(elements)
+    buffer.seek(0)
+    return buffer.getvalue()
+
+
+def _send_reminder_email(
+    to_email: str,
+    subject: str,
+    body_text: str,
+    pdf_bytes: bytes | None = None,
+    pdf_filename: str = "invoice.pdf",
+) -> tuple[bool, str]:
+    """Sends a rent reminder email via Django's configured email backend with optional PDF."""
     recipient = (to_email or "").strip()
     if not recipient:
         return False, "No email address on file."
@@ -29,13 +139,16 @@ def _send_reminder_email(to_email: str, subject: str, body_text: str) -> tuple[b
         return False, "DEFAULT_FROM_EMAIL is not configured."
 
     try:
-        sent_count = send_mail(
+        email = EmailMessage(
             subject=subject,
-            message=body_text,
+            body=body_text,
             from_email=from_email,
-            recipient_list=[recipient],
-            fail_silently=False,
+            to=[recipient],
         )
+        if pdf_bytes:
+            email.attach(pdf_filename, pdf_bytes, "application/pdf")
+
+        sent_count = email.send(fail_silently=False)
         if sent_count > 0:
             return True, f"Email sent to {recipient}."
         return False, f"Email backend returned 0 sent for {recipient}."
@@ -68,22 +181,11 @@ def _resolve_tenant(tenant_id):
     return get_object_or_404(Tenant.objects.select_related("user"), user__pk=tenant_id)
 
 
-def _invoice_balance(inv: RentInvoice) -> Decimal:
-    """Computes outstanding balance on a RentInvoice instance."""
-    if hasattr(inv, "remaining_balance") and inv.remaining_balance is not None:
-        return Decimal(str(inv.remaining_balance))
-    if hasattr(inv, "balance") and inv.balance is not None:
-        return Decimal(str(inv.balance))
-    due = Decimal(str(getattr(inv, "amount_due", None) or "0.00"))
-    paid = Decimal(str(getattr(inv, "amount_paid", None) or "0.00"))
-    return due - paid
-
-
 @require_POST
 @management_access_required
 def send_arrears_reminder_view(request, tenant_id):
     """
-    Sends a rent arrears reminder via Email to the specified tenant.
+    Sends a rent arrears reminder via Email with a PDF invoice/statement attached.
     """
     tenant_obj = _resolve_tenant(tenant_id)
     user_obj = getattr(tenant_obj, "user", None)
@@ -202,9 +304,11 @@ def send_arrears_reminder_view(request, tenant_id):
             f"- Invoice: {inv_ref}\n"
             f"- Due Date: {due_str}\n"
             f"- Outstanding Balance: KSh {total_balance:,.2f}\n\n"
+            f"Your invoice is attached as a PDF ({inv_ref}.pdf).\n"
             f"Please arrange payment at your earliest convenience. Contact property management if you have already paid.\n\n"
             f"Regards,\n{property_name} Management"
         )
+        pdf_filename = f"{inv_ref}.pdf"
     else:
         invoice_refs = ", ".join(
             i.invoice_number or f"INV-{i.id}" for i in invoices_to_cite
@@ -220,9 +324,20 @@ def send_arrears_reminder_view(request, tenant_id):
             f"This is a friendly reminder that your account for {property_name}{unit_phrase} has a total "
             f"outstanding balance of KSh {total_balance:,.2f} across {len(invoices_to_cite)} open invoice(s) "
             f"({invoice_refs}).\n\n"
+            f"A PDF statement summarizing these invoices is attached.\n"
             f"Please arrange payment at your earliest convenience. Contact property management if you have already paid.\n\n"
             f"Regards,\n{property_name} Management"
         )
+        pdf_filename = f"rent_statement_{tenant_obj.pk}.pdf"
+
+    pdf_bytes = _build_invoice_pdf_bytes(
+        property_name=property_name,
+        unit_phrase=unit_phrase,
+        tenant_name=tenant_name,
+        invoices=invoices_to_cite,
+        total_balance=total_balance,
+        single_invoice=bool(target_invoice),
+    )
 
     if active_user:
         Notification.objects.create(
@@ -232,7 +347,13 @@ def send_arrears_reminder_view(request, tenant_id):
             notification_type="rent_due",
         )
 
-    email_ok, email_info = _send_reminder_email(tenant_email, subject, email_body)
+    email_ok, email_info = _send_reminder_email(
+        tenant_email,
+        subject,
+        email_body,
+        pdf_bytes=pdf_bytes,
+        pdf_filename=pdf_filename,
+    )
 
     if email_ok:
         messages.success(

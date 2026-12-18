@@ -388,15 +388,6 @@
                                     Details
                                 </button>
 
-                                {% if tenant.calculated_balance > 0 %}
-                                    <a href="{% url 'management-send-reminder' tenant.id %}" class="btn-action-warning" title="Send Rent Reminder">Remind</a>
-                                {% endif %}
-
-                                {% with active_lease=tenant.leases.first %}
-                                    {% if active_lease and active_lease.status == 'NOTICE_GIVEN' %}
-                                        <a href="{% url 'management_vacation_requests' %}" class="btn-action-vacate" title="Vacate Notice Pending">Vacate Notice</a>
-                                    {% endif %}
-                                {% endwith %}
                             </div>
                         </td>
                     </tr>
