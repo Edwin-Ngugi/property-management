@@ -8,10 +8,12 @@ Django==6.1.4
 djangorestframework==3.18.3
 dotenv==0.9.9
 fonttools==4.69.1
+gunicorn
 idna==3.22
 kiwisolver==1.5.1
 matplotlib==3.11.2
 numpy==2.5.5
+openpyxl
 packaging==26.4
 pillow==13.0.0
 psycopg2==2.9.13
@@ -23,3 +25,4 @@ requests==2.34.2
 sqlparse==0.6.1
 tzdata==2026.6
 urllib3==2.8.1
+whitenoise
