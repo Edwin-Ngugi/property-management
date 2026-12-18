@@ -59,7 +59,7 @@ urlpatterns = [
     # PROPERTIES & UNITS
     # =====================================================
     path("properties/", management_properties, name="management-properties"),
-    path("properties/<int:pk>/", property_detail, name="property_detail"),
+    path("properties/<int:pk>/", property_detail, name="management-property-detail"),
     path("units/", management_units, name="management-units"),
 
     # =====================================================
