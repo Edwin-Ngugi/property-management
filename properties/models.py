@@ -118,20 +118,23 @@ class Property(models.Model):
         return self.water_billing_mode == self.WaterBillingMode.SEPARATE_METERED
 
     def get_unit_types_summary(self):
-        grouped = (
-            self.units.values("unit_type")
-            .annotate(count=models.Count("id"))
-            .order_by("-count")
-        )
-        choices_dict = dict(UnitType.choices)
-        return [
-            {
-                "unit_type": item["unit_type"],
-                "label": choices_dict.get(item["unit_type"], item["unit_type"]),
-                "count": item["count"],
-            }
-            for item in grouped
-        ]
+    grouped = (
+        self.units.values("unit_type")
+        .annotate(count=models.Count("id"))
+        .order_by("-count")
+    )
+    choices_dict = dict(UnitType.choices)
+    return [
+        {
+            "unit_type": item["unit_type"],
+            "label": choices_dict.get(
+                item["unit_type"],
+                item["unit_type"] or "Unspecified",
+            ),
+            "count": item["count"],
+        }
+        for item in grouped
+    ]
 
     @property
     def min_rent(self):
