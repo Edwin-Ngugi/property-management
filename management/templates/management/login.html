@@ -1,11 +1,10 @@
-{% load static %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Management Login | PropertyPro</title>
-    <link rel="stylesheet" href="{% static 'management/css/login.css' %}">
+    <link rel="icon" href="data:,">
     <style>
         * {
             box-sizing: border-box;
@@ -79,6 +78,12 @@
             background-color: #fef2f2;
             color: #991b1b;
             border: 1px solid #fecaca;
+        }
+
+        .alert-warning {
+            background-color: #fffbeb;
+            color: #92400e;
+            border: 1px solid #fde68a;
         }
 
         .alert-info {
@@ -173,6 +178,11 @@
             background-color: #1d4ed8;
         }
 
+        .btn-submit:disabled {
+            opacity: 0.75;
+            cursor: not-allowed;
+        }
+
         .login-footer {
             margin-top: 24px;
             text-align: center;
@@ -192,17 +202,24 @@
         <p>Management Portal Sign In</p>
     </div>
 
+    {% if session_expired %}
+        <div class="alert alert-warning">
+            <span>⏱️</span>
+            <div>Your session expired. Please sign in again.</div>
+        </div>
+    {% endif %}
+
     <!-- DJANGO MESSAGES -->
     {% if messages %}
         {% for message in messages %}
             <div class="alert alert-{{ message.tags|default:'info' }}">
-                <span>{% if message.tags == 'error' or message.tags == 'danger' %}⚠️{% else %}ℹ️{% endif %}</span>
+                <span>{% if message.tags == 'error' or message.tags == 'danger' %}⚠️{% elif message.tags == 'warning' %}⏱️{% else %}ℹ️{% endif %}</span>
                 <div>{{ message }}</div>
             </div>
         {% endfor %}
     {% endif %}
 
-    {% if form.errors %}
+    {% if form.errors or form.non_field_errors %}
         <div class="alert alert-error">
             <span>⚠️</span>
             <div>Invalid username or password. Please try again.</div>
@@ -210,19 +227,19 @@
     {% endif %}
 
     <!-- LOGIN FORM -->
-    <form method="POST" action="{% url 'management-login' %}" autocomplete="off" id="login-form">
+    <form method="POST" action="{% url 'management-login' %}{% if request.GET.next %}?next={{ request.GET.next|urlencode }}{% endif %}" autocomplete="off" id="login-form">
         {% csrf_token %}
 
         <!-- USERNAME -->
         <div class="form-group">
             <label for="username">Username or Email</label>
-            <input 
-                type="text" 
-                id="username" 
-                name="username" 
-                class="form-control" 
+            <input
+                type="text"
+                id="username"
+                name="username"
+                class="form-control"
                 placeholder="Enter your username"
-                required 
+                required
                 autofocus
             >
         </div>
@@ -231,12 +248,12 @@
         <div class="form-group">
             <label for="password">Password</label>
             <div class="input-wrapper">
-                <input 
-                    type="password" 
-                    id="password" 
-                    name="password" 
-                    class="form-control" 
-                    placeholder="••••••••" 
+                <input
+                    type="password"
+                    id="password"
+                    name="password"
+                    class="form-control"
+                    placeholder="••••••••"
                     required
                 >
                 <button type="button" class="toggle-password" id="toggle-pw-btn">Show</button>
@@ -271,22 +288,20 @@
         const loginForm = document.getElementById("login-form");
         const submitBtn = document.getElementById("submit-btn");
 
-        // Toggle Password Visibility
-        toggleBtn.addEventListener("click", function () {
-            if (passwordInput.type === "password") {
-                passwordInput.type = "text";
-                toggleBtn.textContent = "Hide";
-            } else {
-                passwordInput.type = "password";
-                toggleBtn.textContent = "Show";
-            }
-        });
+        if (toggleBtn && passwordInput) {
+            toggleBtn.addEventListener("click", function () {
+                const isHidden = passwordInput.type === "password";
+                passwordInput.type = isHidden ? "text" : "password";
+                toggleBtn.textContent = isHidden ? "Hide" : "Show";
+            });
+        }
 
-        // Prevent Multiple Form Submissions
-        loginForm.addEventListener("submit", function () {
-            submitBtn.disabled = true;
-            submitBtn.textContent = "Signing in...";
-        });
+        if (loginForm && submitBtn) {
+            loginForm.addEventListener("submit", function () {
+                submitBtn.disabled = true;
+                submitBtn.textContent = "Signing in...";
+            });
+        }
     });
 </script>
 
