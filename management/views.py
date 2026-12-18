@@ -59,6 +59,7 @@ from properties.models import (
     TaxObligation,
     Tenant,
     Unit,
+    UnitType,
     VacationRequest,
     sync_property_mri_obligation,
 )
