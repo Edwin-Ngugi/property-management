@@ -18,7 +18,185 @@
     <link rel="stylesheet" href="{% static 'management/css/management.css' %}">
 
     <style>
-        /* Sidebar Reports Dropdown Styling */
+        /* =========================================================
+           GLOBAL RESPONSIVE SHELL & OVERFLOW GUARDRAILS
+           ========================================================= */
+        *, *::before, *::after {
+            box-sizing: border-box;
+        }
+
+        html, body {
+            width: 100%;
+            max-width: 100%;
+            overflow-x: hidden;
+            margin: 0;
+            padding: 0;
+        }
+
+        .management-layout {
+            display: flex;
+            min-height: 100vh;
+            width: 100%;
+            max-width: 100vw;
+            overflow-x: hidden;
+        }
+
+        /* Sidebar scales smoothly on laptop & desktop screens */
+        .management-sidebar {
+            width: clamp(210px, 16vw, 250px);
+            min-width: clamp(210px, 16vw, 250px);
+            flex-shrink: 0;
+            transition: transform 0.25s ease;
+            z-index: 1040;
+        }
+
+        /* Main area must have min-width: 0 so flex children can shrink */
+        .management-main {
+            flex: 1 1 auto;
+            min-width: 0;
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .management-topbar {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 1rem;
+            padding: clamp(0.65rem, 1.2vw, 1rem) clamp(0.9rem, 2vw, 1.75rem);
+        }
+
+        .management-content {
+            flex: 1 1 auto;
+            min-width: 0;
+            width: 100%;
+            max-width: 100%;
+            padding: clamp(0.85rem, 1.8vw, 1.75rem);
+        }
+
+        /* Mobile Menu Button (hidden on desktop) */
+        .management-menu-toggle {
+            display: none;
+            background: transparent;
+            border: 1px solid rgba(15, 23, 42, 0.15);
+            border-radius: 8px;
+            padding: 0.35rem 0.65rem;
+            font-size: 1.25rem;
+            line-height: 1;
+            cursor: pointer;
+            color: inherit;
+        }
+
+        /* Overlay behind sidebar on mobile */
+        .management-sidebar-backdrop {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.45);
+            z-index: 1035;
+        }
+
+        .management-sidebar-backdrop.is-visible {
+            display: block;
+        }
+
+        /* Keep user badge aligned right even when toggle is hidden */
+        .management-topbar-left {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            min-width: 0;
+        }
+
+        .management-user {
+            margin-left: auto;
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            min-width: 0;
+        }
+
+        /* =========================================================
+           CHILD TEMPLATE SAFETY NET (CARDS, KPIs, CHARTS, TABLES)
+           ========================================================= */
+        .management-content :is(.card, .kpi-card, .stat-card, .chart-card, .panel, [class*="card"]) {
+            min-width: 0;
+            max-width: 100%;
+        }
+
+        /* Prevent long KSh amounts or text from spilling outside cards */
+        .management-content :is(.kpi-value, .stat-value, .metric-value) {
+            font-variant-numeric: tabular-nums;
+            font-size: clamp(1rem, 1.3vw, 1.45rem);
+            line-height: 1.25;
+            overflow-wrap: anywhere;
+        }
+
+        /* Responsive images, SVGs, and canvases (charts) */
+        .management-content img,
+        .management-content svg {
+            max-width: 100%;
+            height: auto;
+        }
+
+        .management-content canvas {
+            max-width: 100% !important;
+        }
+
+        /* Prevent wide tables from pushing out the page width */
+        .management-content .table-responsive {
+            width: 100%;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+
+        /* Laptop / medium-screen auto-wrapping for rigid KPI/chart rows */
+        @media (max-width: 1399.98px) {
+            .management-content :is(.kpi-grid, .stats-grid, .dashboard-cards, .summary-cards) {
+                grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)) !important;
+            }
+        }
+
+        /* Tablet & Mobile Slide-Out Sidebar */
+        @media (max-width: 991.98px) {
+            .management-menu-toggle {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+            }
+
+            .management-sidebar {
+                position: fixed;
+                top: 0;
+                left: 0;
+                bottom: 0;
+                width: 260px;
+                min-width: 260px;
+                transform: translateX(-100%);
+                overflow-y: auto;
+            }
+
+            .management-sidebar.is-open {
+                transform: translateX(0);
+            }
+
+            .management-content :is(.charts-grid, .dashboard-charts) {
+                grid-template-columns: 1fr !important;
+            }
+        }
+
+        /* Compact phone tweaks */
+        @media (max-width: 575.98px) {
+            .management-user-details {
+                display: none;
+            }
+        }
+
+        /* =========================================================
+           SIDEBAR REPORTS DROPDOWN STYLING
+           ========================================================= */
         .management-nav-group {
             display: flex;
             flex-direction: column;
@@ -79,24 +257,26 @@
             font-weight: 600;
         }
 
-        /* Global Print Rules */
+        /* =========================================================
+           GLOBAL PRINT RULES
+           ========================================================= */
         @media print {
-            /* Reset body and hide layout margins/paddings */
             body, html {
                 background: #ffffff !important;
                 margin: 0 !important;
                 padding: 0 !important;
                 width: 100% !important;
+                overflow: visible !important;
             }
 
-            /* Hide topbar, sidebar, and non-printable elements */
             .management-sidebar,
+            .management-sidebar-backdrop,
             .management-topbar,
+            .management-menu-toggle,
             .no-print {
                 display: none !important;
             }
 
-            /* Unset flex layouts and force content area full width */
             .management-layout,
             .management-main,
             .management-content {
@@ -107,6 +287,7 @@
                 max-width: 100% !important;
                 background: transparent !important;
                 box-shadow: none !important;
+                overflow: visible !important;
             }
         }
     </style>
@@ -121,8 +302,11 @@
 
 <div class="management-layout">
 
+    <!-- MOBILE BACKDROP -->
+    <div class="management-sidebar-backdrop" id="sidebarBackdrop"></div>
+
     <!-- SIDEBAR -->
-    <aside class="management-sidebar">
+    <aside class="management-sidebar" id="managementSidebar">
 
         <div class="management-logo">
             <div class="management-logo-icon">PP</div>
@@ -295,6 +479,17 @@
     <main class="management-main">
 
         <header class="management-topbar">
+            <div class="management-topbar-left">
+                <button type="button"
+                        class="management-menu-toggle"
+                        id="sidebarToggleBtn"
+                        aria-label="Toggle navigation menu"
+                        aria-controls="managementSidebar"
+                        aria-expanded="false">
+                    ☰
+                </button>
+            </div>
+
             <div class="management-user">
                 <div class="management-user-details">
                     <strong>
@@ -321,6 +516,7 @@
 
 <script>
     document.addEventListener("DOMContentLoaded", function () {
+        // Reports dropdown toggle
         const reportsGroup = document.getElementById("reportsNavGroup");
         const reportsToggle = document.getElementById("reportsNavToggle");
 
@@ -330,6 +526,43 @@
                 reportsToggle.setAttribute("aria-expanded", isOpen ? "true" : "false");
             });
         }
+
+        // Mobile sidebar drawer toggle
+        const sidebar = document.getElementById("managementSidebar");
+        const backdrop = document.getElementById("sidebarBackdrop");
+        const toggleBtn = document.getElementById("sidebarToggleBtn");
+
+        function closeSidebar() {
+            sidebar.classList.remove("is-open");
+            backdrop.classList.remove("is-visible");
+            if (toggleBtn) toggleBtn.setAttribute("aria-expanded", "false");
+        }
+
+        if (toggleBtn && sidebar && backdrop) {
+            toggleBtn.addEventListener("click", function () {
+                const isOpen = sidebar.classList.toggle("is-open");
+                backdrop.classList.toggle("is-visible", isOpen);
+                toggleBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+            });
+
+            backdrop.addEventListener("click", closeSidebar);
+
+            window.addEventListener("resize", function () {
+                if (window.innerWidth >= 992) {
+                    closeSidebar();
+                }
+            });
+        }
+
+        // Automatically wrap bare tables in .table-responsive so they scroll instead of overflowing
+        document.querySelectorAll(".management-content table").forEach(function (table) {
+            if (!table.closest(".table-responsive")) {
+                const wrapper = document.createElement("div");
+                wrapper.className = "table-responsive";
+                table.parentNode.insertBefore(wrapper, table);
+                wrapper.appendChild(table);
+            }
+        });
     });
 </script>
 
