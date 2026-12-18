@@ -33,13 +33,68 @@ def _invoice_balance(inv: RentInvoice) -> Decimal:
     return due - paid
 
 
+def _invoice_type_label(inv: RentInvoice) -> str:
+    """Returns a human-readable invoice/charge type (e.g. Monthly Rent, Water Bill)."""
+    display_fn = getattr(inv, "get_invoice_type_display", None)
+    if callable(display_fn):
+        label = str(display_fn() or "").strip()
+        if label:
+            return label
+
+    raw_type = str(getattr(inv, "invoice_type", "") or "").strip().lower()
+    type_map = {
+        "water": "Water Bill",
+        "water_bill": "Water Bill",
+        "utility": "Utility Bill",
+        "utilities": "Utility Bill",
+        "deposit": "Security Deposit",
+        "rent": "Monthly Rent",
+        "monthly_rent": "Monthly Rent",
+    }
+    if raw_type in type_map:
+        return type_map[raw_type]
+    if raw_type:
+        return raw_type.replace("_", " ").title()
+    return "Monthly Rent"
+
+
+def _invoice_line_description(inv: RentInvoice, inv_ref: str, unit_clean: str) -> str:
+    """Builds a charge-aware sub-description for the PDF breakdown table."""
+    label_lower = _invoice_type_label(inv).lower()
+    unit_part = f"Unit {unit_clean}" if unit_clean else "account"
+
+    if "water" in label_lower:
+        prev_read = getattr(inv, "previous_reading", None)
+        curr_read = getattr(inv, "current_reading", None)
+        units_used = getattr(inv, "units_consumed", None)
+        reading_bits = []
+        if prev_read is not None and curr_read is not None:
+            reading_bits.append(f"{prev_read} -> {curr_read}")
+        if units_used is not None:
+            reading_bits.append(f"{units_used} units")
+        reading_suffix = f" ({', '.join(reading_bits)})" if reading_bits else ""
+        return f"{inv_ref} — {unit_part} water consumption charge{reading_suffix}"
+
+    if "deposit" in label_lower:
+        return f"{inv_ref} — {unit_part} lease deposit"
+
+    if "utility" in label_lower or "electric" in label_lower or "power" in label_lower:
+        return f"{inv_ref} — {unit_part} utility charge"
+
+    return f"{inv_ref} — {unit_part} occupancy fee"
+
+
 def _format_invoice_period(inv: RentInvoice) -> str:
     """Returns a readable billing period string for an invoice."""
     for attr in ("billing_period", "period_label", "period"):
         val = getattr(inv, attr, None)
         if val:
             return str(val)
-    dt = getattr(inv, "billing_date", None) or getattr(inv, "created_at", None) or getattr(inv, "due_date", None)
+    dt = (
+        getattr(inv, "billing_date", None)
+        or getattr(inv, "created_at", None)
+        or getattr(inv, "due_date", None)
+    )
     if dt:
         return dt.strftime("%B %Y")
     return "Current Period"
@@ -172,13 +227,12 @@ def _build_invoice_pdf_bytes(
     doc_label = "INVOICE" if single_invoice else "STATEMENT"
     if single_invoice and first_inv:
         ref_code = first_inv.invoice_number or f"INV-{first_inv.id}"
-        type_badge = getattr(first_inv, "get_invoice_type_display", None)
-        type_text = type_badge() if callable(type_badge) else "Monthly Rent"
+        type_text = _invoice_type_label(first_inv)
         status_badge = getattr(first_inv, "get_status_display", None)
         status_text = status_badge() if callable(status_badge) else "Unpaid"
     else:
         ref_code = f"STMT-{timezone.localdate().strftime('%Y%m%d')}"
-        type_text = "Arrears Statement"
+        type_text = "Balance Statement"
         status_text = "Unpaid"
 
     left_header = [
@@ -187,7 +241,7 @@ def _build_invoice_pdf_bytes(
     ]
     badge_table = Table(
         [[Paragraph(type_text, desc_title), Paragraph(status_text, desc_sub)]],
-        colWidths=[76, 62],
+        colWidths=[92, 62],
     )
     badge_table.setStyle(
         TableStyle(
@@ -214,7 +268,7 @@ def _build_invoice_pdf_bytes(
         badge_table,
     ]
 
-    header_table = Table([[left_header, right_header]], colWidths=[355, 176])
+    header_table = Table([[left_header, right_header]], colWidths=[339, 192])
     header_table.setStyle(
         TableStyle(
             [
@@ -305,9 +359,8 @@ def _build_invoice_pdf_bytes(
         total_billed += due_amt
         total_paid += paid_amt
 
-        type_display = getattr(inv, "get_invoice_type_display", None)
-        line_title = type_display() if callable(type_display) else "Monthly Rent"
-        sub_desc = f"{inv_ref} — Unit {unit_clean} occupancy fee" if unit_clean else f"{inv_ref} — Rent charge"
+        line_title = _invoice_type_label(inv)
+        sub_desc = _invoice_line_description(inv, inv_ref, unit_clean)
 
         breakdown_rows.append(
             [
@@ -349,7 +402,15 @@ def _build_invoice_pdf_bytes(
         ],
         [
             Paragraph("Total Paid:", meta_val),
-            Paragraph(f"KSh {total_paid:,.2f}", ParagraphStyle("PaidStyle", parent=meta_val, alignment=2, textColor=colors.HexColor("#15803d"))),
+            Paragraph(
+                f"KSh {total_paid:,.2f}",
+                ParagraphStyle(
+                    "PaidStyle",
+                    parent=meta_val,
+                    alignment=2,
+                    textColor=colors.HexColor("#15803d"),
+                ),
+            ),
         ],
         [
             Paragraph("Balance Due:", meta_val_bold),
@@ -370,7 +431,7 @@ def _build_invoice_pdf_bytes(
             ]
         )
     )
-    summary_wrapper = Table([[ "", summary_table ]], colWidths=[301, 230])
+    summary_wrapper = Table([["", summary_table]], colWidths=[301, 230])
     summary_wrapper.setStyle(
         TableStyle(
             [
@@ -412,7 +473,7 @@ def _send_reminder_email(
     pdf_bytes: bytes | None = None,
     pdf_filename: str = "invoice.pdf",
 ) -> tuple[bool, str]:
-    """Sends a rent reminder email via Django's configured email backend with optional PDF."""
+    """Sends a reminder email via Django's configured email backend with optional PDF."""
     recipient = (to_email or "").strip()
     if not recipient:
         return False, "No email address on file."
@@ -470,7 +531,7 @@ def _resolve_tenant(tenant_id):
 @management_access_required
 def send_arrears_reminder_view(request, tenant_id):
     """
-    Sends a rent arrears reminder via Email with a PDF invoice/statement attached.
+    Sends an invoice/arrears reminder via Email with a PDF invoice/statement attached.
     """
     tenant_obj = _resolve_tenant(tenant_id)
     user_obj = getattr(tenant_obj, "user", None)
@@ -582,21 +643,24 @@ def send_arrears_reminder_view(request, tenant_id):
 
     if target_invoice:
         inv_ref = target_invoice.invoice_number or f"INV-{target_invoice.id}"
+        charge_label = _invoice_type_label(target_invoice)
         due_str = (
             target_invoice.due_date.strftime("%d %b %Y")
             if target_invoice.due_date
             else "ASAP"
         )
         summary_text = (
-            f"Dear {tenant_name}, reminder that invoice {inv_ref} for {property_name}{unit_phrase} "
-            f"has an outstanding balance of KSh {total_balance:,.2f} (Due: {due_str}). "
-            f"Kindly clear at your earliest convenience."
+            f"Dear {tenant_name}, reminder that {charge_label.lower()} invoice {inv_ref} "
+            f"for {property_name}{unit_phrase} has an outstanding balance of "
+            f"KSh {total_balance:,.2f} (Due: {due_str}). Kindly clear at your earliest convenience."
         )
-        subject = f"Rent Payment Reminder — {inv_ref} ({property_name}{unit_phrase})"
+        subject = f"{charge_label} Reminder — {inv_ref} ({property_name}{unit_phrase})"
         email_body = (
             f"Dear {tenant_name},\n\n"
-            f"This is a friendly reminder regarding your rent balance for {property_name}{unit_phrase}:\n"
+            f"This is a friendly reminder regarding your {charge_label.lower()} balance for "
+            f"{property_name}{unit_phrase}:\n"
             f"- Invoice: {inv_ref}\n"
+            f"- Type: {charge_label}\n"
             f"- Due Date: {due_str}\n"
             f"- Outstanding Balance: KSh {total_balance:,.2f}\n\n"
             f"Your invoice is attached as a PDF ({inv_ref}.pdf).\n"
@@ -608,22 +672,24 @@ def send_arrears_reminder_view(request, tenant_id):
         invoice_refs = ", ".join(
             i.invoice_number or f"INV-{i.id}" for i in invoices_to_cite
         )
+        charge_types = list(dict.fromkeys(_invoice_type_label(i) for i in invoices_to_cite))
+        charges_summary = " & ".join(charge_types) if charge_types else "Balance"
         summary_text = (
-            f"Dear {tenant_name}, you have a total outstanding rent balance of KSh {total_balance:,.2f} "
-            f"across {len(invoices_to_cite)} invoice(s) ({invoice_refs}) for {property_name}{unit_phrase}. "
-            f"Kindly settle at your earliest convenience."
+            f"Dear {tenant_name}, you have a total outstanding {charges_summary.lower()} balance of "
+            f"KSh {total_balance:,.2f} across {len(invoices_to_cite)} invoice(s) ({invoice_refs}) "
+            f"for {property_name}{unit_phrase}. Kindly settle at your earliest convenience."
         )
-        subject = f"Rent Balance Reminder — {property_name}{unit_phrase}"
+        subject = f"{charges_summary} Reminder — {property_name}{unit_phrase}"
         email_body = (
             f"Dear {tenant_name},\n\n"
             f"This is a friendly reminder that your account for {property_name}{unit_phrase} has a total "
             f"outstanding balance of KSh {total_balance:,.2f} across {len(invoices_to_cite)} open invoice(s) "
-            f"({invoice_refs}).\n\n"
+            f"({invoice_refs}, covering {charges_summary}).\n\n"
             f"A PDF statement summarizing these invoices is attached.\n"
             f"Please arrange payment at your earliest convenience. Contact property management if you have already paid.\n\n"
             f"Regards,\n{property_name} Management"
         )
-        pdf_filename = f"rent_statement_{tenant_obj.pk}.pdf"
+        pdf_filename = f"invoice_statement_{tenant_obj.pk}.pdf"
 
     pdf_bytes = _build_invoice_pdf_bytes(
         property_name=property_name,
