@@ -377,19 +377,10 @@
                class="management-nav-item {% if active_nav == 'units' or request.resolver_match.url_name == 'management-units' %}active{% endif %}">
                 <span>▦</span> Units
             </a>
-            {% if has_excluded_water_property or property and property.water_billing_mode != "INCLUDED_IN_RENT" and property.water_billing_mode != "NONE" %}
-                {% if property %}
-                    <a href="{% url 'property-water-readings' property.pk %}"
-                       class="management-nav-item {% if active_nav == 'utilities' or 'water-readings' in request.path %}active{% endif %}">
-                        <span>💧</span> Utilities
-                    </a>
-                {% elif properties.first %}
-                    <a href="{% url 'property-water-readings' properties.first.pk %}"
-                       class="management-nav-item {% if active_nav == 'utilities' or 'water-readings' in request.path %}active{% endif %}">
-                        <span>💧</span> Utilities
-                    </a>
-                {% endif %}
-            {% endif %}
+            <a href="{% url 'management-utilities' %}"
+               class="management-nav-item {% if active_nav == 'utilities' or request.resolver_match.url_name == 'management-utilities' or 'water-readings' in request.path %}active{% endif %}">
+                <span>💧</span> Utilities
+            </a>
 
             <div class="nav-section-title">TENANCY</div>
             <a href="{% url 'management-tenants' %}"
@@ -439,17 +430,10 @@
                 <span>🔧</span> Maintenance
             </a>
 
-            {% if active_report == 'kra-mri' or active_nav == 'taxes' or request.resolver_match.url_name == 'management-kra-mri-report' %}
-                <a href="{% url 'management-kra-mri-report' %}"
-                   class="management-nav-item active">
-                    <span>🏛️</span> Taxes
-                </a>
-            {% else %}
-                <a href="{% url 'management-kra-mri-report' %}"
-                   class="management-nav-item">
-                    <span>🏛️</span> Taxes
-                </a>
-            {% endif %}
+            <a href="{% url 'management-kra-mri-report' %}"
+               class="management-nav-item {% if active_report == 'kra-mri' or active_nav == 'taxes' or request.resolver_match.url_name == 'management-kra-mri-report' %}active{% endif %}">
+                <span>🏛️</span> Taxes
+            </a>
 
             <div class="nav-section-title">ANALYTICS &amp; REPORTS</div>
             <a href="{% url 'property-analysis-list' %}"
@@ -457,31 +441,47 @@
                 <span>📈</span> Property Analysis
             </a>
 
-            {% if active_report != 'kra-mri' and active_nav != 'taxes' and request.resolver_match.url_name != 'management-kra-mri-report' and active_nav == 'reports' or 'reports' in request.path %}
-                <div class="management-nav-group is-open" id="reportsNavGroup">
-                    <button type="button"
-                            class="management-nav-item management-nav-toggle active"
-                            id="reportsNavToggle"
-                            aria-expanded="true"
-                            aria-controls="reportsSubmenu">
-                        <span class="management-nav-toggle-left">
-                            <span>📊</span> Reports
-                        </span>
-                        <span class="management-nav-chevron">▾</span>
-                    </button>
-            {% else %}
-                <div class="management-nav-group" id="reportsNavGroup">
-                    <button type="button"
-                            class="management-nav-item management-nav-toggle"
-                            id="reportsNavToggle"
-                            aria-expanded="false"
-                            aria-controls="reportsSubmenu">
-                        <span class="management-nav-toggle-left">
-                            <span>📊</span> Reports
-                        </span>
-                        <span class="management-nav-chevron">▾</span>
-                    </button>
-            {% endif %}
+            {% with is_reports_active=False %}
+                {% if active_nav == 'reports' or '/reports/' in request.path %}
+                    {% if active_report != 'kra-mri' and request.resolver_match.url_name != 'management-kra-mri-report' %}
+                        <div class="management-nav-group is-open" id="reportsNavGroup">
+                            <button type="button"
+                                    class="management-nav-item management-nav-toggle active"
+                                    id="reportsNavToggle"
+                                    aria-expanded="true"
+                                    aria-controls="reportsSubmenu">
+                                <span class="management-nav-toggle-left">
+                                    <span>📊</span> Reports
+                                </span>
+                                <span class="management-nav-chevron">▾</span>
+                            </button>
+                    {% else %}
+                        <div class="management-nav-group" id="reportsNavGroup">
+                            <button type="button"
+                                    class="management-nav-item management-nav-toggle"
+                                    id="reportsNavToggle"
+                                    aria-expanded="false"
+                                    aria-controls="reportsSubmenu">
+                                <span class="management-nav-toggle-left">
+                                    <span>📊</span> Reports
+                                </span>
+                                <span class="management-nav-chevron">▾</span>
+                            </button>
+                    {% endif %}
+                {% else %}
+                    <div class="management-nav-group" id="reportsNavGroup">
+                        <button type="button"
+                                class="management-nav-item management-nav-toggle"
+                                id="reportsNavToggle"
+                                aria-expanded="false"
+                                aria-controls="reportsSubmenu">
+                            <span class="management-nav-toggle-left">
+                                <span>📊</span> Reports
+                            </span>
+                            <span class="management-nav-chevron">▾</span>
+                        </button>
+                {% endif %}
+            {% endwith %}
 
                 <div class="management-nav-submenu" id="reportsSubmenu">
                     <a href="{% url 'report-tenant-statement' %}"
@@ -583,6 +583,7 @@
 
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script>
     document.addEventListener("DOMContentLoaded", function () {
         // Reports dropdown toggle
