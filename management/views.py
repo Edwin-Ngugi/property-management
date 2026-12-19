@@ -4249,3 +4249,122 @@ def generate_financial_pdf(request, property_id):
     except Exception as e:
         messages.error(request, f"Failed to generate the PDF report: {str(e)}")
         return redirect("property-analysis-detail", property_id=property_id)
+
+@management_access_required
+def management_utilities_view(request):
+    """
+    Central overview for all utility bills (Water, Electricity, Garbage, etc.).
+    Allows filtering by property, utility type, billing month, and payment status.
+    """
+    properties = get_accessible_properties(request).order_by("name")
+    today = timezone.localdate()
+
+    # Determine utility charge types dynamically from your RentInvoice model
+    # Adjust the excluded/included values to match your RentInvoice.ChargeType choices
+    all_charge_choices = list(RentInvoice.ChargeType.choices)
+    utility_charge_types = [
+        code for code, _ in all_charge_choices
+        if code not in {getattr(RentInvoice.ChargeType, "RENT", "RENT"), "DEPOSIT"}
+    ]
+    utility_choices = [
+        (code, label) for code, label in all_charge_choices
+        if code in utility_charge_types
+    ]
+
+    # Base queryset scoped to accessible properties
+    invoices_qs = (
+        RentInvoice.objects.filter(
+            lease__unit__property__in=properties,
+            charge_type__in=utility_charge_types,
+        )
+        .select_related(
+            "lease",
+            "lease__unit",
+            "lease__unit__property",
+            "lease__tenant",
+            "lease__tenant__user",
+        )
+        .order_by("-billing_month", "-created_at")
+    )
+
+    # Read query filters
+    selected_property_id = (request.GET.get("property") or "").strip()
+    selected_type = (request.GET.get("charge_type") or "ALL").strip().upper()
+    selected_status = (request.GET.get("status") or "ALL").strip().upper()
+    raw_month = (request.GET.get("billing_month") or "").strip()
+    search_query = (request.GET.get("search") or "").strip()
+
+    selected_property = None
+    if selected_property_id.isdigit():
+        selected_property = properties.filter(pk=int(selected_property_id)).first()
+        if selected_property:
+            invoices_qs = invoices_qs.filter(lease__unit__property=selected_property)
+
+    if selected_type in utility_charge_types:
+        invoices_qs = invoices_qs.filter(charge_type=selected_type)
+
+    if selected_status in {choice[0] for choice in RentInvoice.Status.choices}:
+        invoices_qs = invoices_qs.filter(status=selected_status)
+
+    billing_month_value = ""
+    if raw_month:
+        parsed_month = _parse_billing_month(raw_month)
+        invoices_qs = invoices_qs.filter(billing_month=parsed_month)
+        billing_month_value = parsed_month.strftime("%Y-%m")
+
+    if search_query:
+        invoices_qs = invoices_qs.filter(
+            Q(invoice_number__icontains=search_query)
+            | Q(lease__unit__unit_number__icontains=search_query)
+            | Q(lease__tenant__user__first_name__icontains=search_query)
+            | Q(lease__tenant__user__last_name__icontains=search_query)
+            | Q(lease__tenant__user__username__icontains=search_query)
+        )
+
+    # Summary KPIs
+    balance_expr = ExpressionWrapper(
+        F("amount_due") - Coalesce(F("amount_paid"), Value(Decimal("0.00")), output_field=DecimalField()),
+        output_field=DecimalField(),
+    )
+
+    totals = invoices_qs.aggregate(
+        total_billed=Coalesce(Sum("amount_due"), Value(Decimal("0.00")), output_field=DecimalField()),
+        total_collected=Coalesce(Sum("amount_paid"), Value(Decimal("0.00")), output_field=DecimalField()),
+        total_units_consumed=Coalesce(Sum("units_consumed"), Value(Decimal("0.00")), output_field=DecimalField()),
+    )
+    total_outstanding = (
+        invoices_qs.annotate(balance=balance_expr)
+        .filter(balance__gt=0)
+        .aggregate(total=Sum("balance"))["total"]
+        or Decimal("0.00")
+    )
+
+    # Properties eligible for metered water readings (excluding INCLUDED_IN_RENT)
+    metered_properties = [
+        prop for prop in properties
+        if str(getattr(prop, "water_billing_mode", "") or "").upper() != "INCLUDED_IN_RENT"
+    ]
+
+    return render(
+        request,
+        "management/utilities.html",
+        {
+            "invoices": invoices_qs,
+            "properties": properties,
+            "metered_properties": metered_properties,
+            "utility_choices": utility_choices,
+            "status_choices": RentInvoice.Status.choices,
+            "selected_property": selected_property,
+            "selected_property_id": selected_property_id,
+            "selected_type": selected_type,
+            "selected_status": selected_status,
+            "billing_month_value": billing_month_value,
+            "search_query": search_query,
+            "total_billed": totals["total_billed"],
+            "total_collected": totals["total_collected"],
+            "total_outstanding": total_outstanding,
+            "total_units_consumed": totals["total_units_consumed"],
+            "today": today,
+            "active_nav": "utilities",
+        },
+    )

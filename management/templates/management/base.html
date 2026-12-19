@@ -367,43 +367,78 @@
                 <span>▣</span> Dashboard
             </a>
 
-            <div class="nav-section-title">PROPERTY</div>
+            <div class="nav-section-title">PORTFOLIO</div>
             <a href="{% url 'management-properties' %}"
                id="navPropertiesLink"
-               class="management-nav-item {% if active_nav == 'properties' or 'properties' in request.path and 'invoices' not in request.path %}active{% endif %}">
+               class="management-nav-item {% if active_nav == 'properties' or 'properties' in request.path and 'invoices' not in request.path and 'water-readings' not in request.path %}active{% endif %}">
                 <span>⌂</span> Properties
             </a>
+            <a href="{% url 'management-units' %}"
+               class="management-nav-item {% if active_nav == 'units' or request.resolver_match.url_name == 'management-units' %}active{% endif %}">
+                <span>▦</span> Units
+            </a>
+            {% if has_excluded_water_property or property and property.water_billing_mode != "INCLUDED_IN_RENT" and property.water_billing_mode != "NONE" %}
+                {% if property %}
+                    <a href="{% url 'property-water-readings' property.pk %}"
+                       class="management-nav-item {% if active_nav == 'utilities' or 'water-readings' in request.path %}active{% endif %}">
+                        <span>💧</span> Utilities
+                    </a>
+                {% elif properties.first %}
+                    <a href="{% url 'property-water-readings' properties.first.pk %}"
+                       class="management-nav-item {% if active_nav == 'utilities' or 'water-readings' in request.path %}active{% endif %}">
+                        <span>💧</span> Utilities
+                    </a>
+                {% endif %}
+            {% endif %}
 
             <div class="nav-section-title">TENANCY</div>
             <a href="{% url 'management-tenants' %}"
                class="management-nav-item {% if 'tenants' in request.path and 'reports' not in request.path %}active{% endif %}">
                 <span>♙</span> Tenants
             </a>
+            <a href="{% url 'management-leases' %}"
+               class="management-nav-item {% if active_nav == 'leases' or request.resolver_match.url_name == 'management-leases' %}active{% endif %}">
+                <span>▤</span> Leases
+            </a>
+
+            <div class="nav-section-title">BILLING &amp; PAYMENTS</div>
+            <a href="{% url 'management-invoices-list' %}"
+               class="management-nav-item {% if active_nav == 'invoices' or request.resolver_match.url_name == 'management-invoices-list' %}active{% endif %}">
+                <span>🧾</span> Invoices
+            </a>
+            <a href="{% url 'management-payments' %}"
+               class="management-nav-item {% if active_nav == 'payments' or request.resolver_match.url_name == 'management-payments' %}active{% endif %}">
+                <span>💳</span> Payments
+            </a>
 
             <div class="nav-section-title">OPERATIONS</div>
             {% if property %}
                 <a href="{% url 'management-expense-create' property.id %}"
                    class="management-nav-item {% if 'expenses/create' in request.path %}active{% endif %}">
-                    <span>🧾</span> Expenses
+                    <span>💸</span> Expenses
                 </a>
             {% elif selected_property_id %}
                 <a href="{% url 'management-expense-create' selected_property_id %}"
                    class="management-nav-item {% if 'expenses/create' in request.path %}active{% endif %}">
-                    <span>🧾</span> Expenses
+                    <span>💸</span> Expenses
                 </a>
             {% elif properties.first %}
                 <a href="{% url 'management-expense-create' properties.first.pk %}"
                    class="management-nav-item {% if 'expenses/create' in request.path %}active{% endif %}">
-                    <span>🧾</span> Expenses
+                    <span>💸</span> Expenses
                 </a>
             {% else %}
                 <a href="{% url 'report-expenses' %}"
                    class="management-nav-item {% if 'expenses/create' in request.path %}active{% endif %}">
-                    <span>🧾</span> Expenses
+                    <span>💸</span> Expenses
                 </a>
             {% endif %}
 
-            {% with is_taxes_active=False %}
+            <a href="{% url 'management-maintenance' %}"
+               class="management-nav-item {% if active_nav == 'maintenance' or request.resolver_match.url_name == 'management-maintenance' %}active{% endif %}">
+                <span>🔧</span> Maintenance
+            </a>
+
             {% if active_report == 'kra-mri' or active_nav == 'taxes' or request.resolver_match.url_name == 'management-kra-mri-report' %}
                 <a href="{% url 'management-kra-mri-report' %}"
                    class="management-nav-item active">
@@ -415,35 +450,25 @@
                     <span>🏛️</span> Taxes
                 </a>
             {% endif %}
-            {% endwith %}
 
-            {% with is_reports_section=False %}
-            {% if active_report != 'kra-mri' and active_nav != 'taxes' and request.resolver_match.url_name != 'management-kra-mri-report' %}
-                {% if active_nav == 'reports' or 'reports' in request.path %}
-                    <div class="management-nav-group is-open" id="reportsNavGroup">
-                        <button type="button"
-                                class="management-nav-item management-nav-toggle active"
-                                id="reportsNavToggle"
-                                aria-expanded="true"
-                                aria-controls="reportsSubmenu">
-                            <span class="management-nav-toggle-left">
-                                <span>▤</span> Reports
-                            </span>
-                            <span class="management-nav-chevron">▾</span>
-                        </button>
-                {% else %}
-                    <div class="management-nav-group" id="reportsNavGroup">
-                        <button type="button"
-                                class="management-nav-item management-nav-toggle"
-                                id="reportsNavToggle"
-                                aria-expanded="false"
-                                aria-controls="reportsSubmenu">
-                            <span class="management-nav-toggle-left">
-                                <span>▤</span> Reports
-                            </span>
-                            <span class="management-nav-chevron">▾</span>
-                        </button>
-                {% endif %}
+            <div class="nav-section-title">ANALYTICS &amp; REPORTS</div>
+            <a href="{% url 'property-analysis-list' %}"
+               class="management-nav-item {% if active_nav == 'analysis' or 'analysis' in request.path %}active{% endif %}">
+                <span>📈</span> Property Analysis
+            </a>
+
+            {% if active_report != 'kra-mri' and active_nav != 'taxes' and request.resolver_match.url_name != 'management-kra-mri-report' and active_nav == 'reports' or 'reports' in request.path %}
+                <div class="management-nav-group is-open" id="reportsNavGroup">
+                    <button type="button"
+                            class="management-nav-item management-nav-toggle active"
+                            id="reportsNavToggle"
+                            aria-expanded="true"
+                            aria-controls="reportsSubmenu">
+                        <span class="management-nav-toggle-left">
+                            <span>📊</span> Reports
+                        </span>
+                        <span class="management-nav-chevron">▾</span>
+                    </button>
             {% else %}
                 <div class="management-nav-group" id="reportsNavGroup">
                     <button type="button"
@@ -452,7 +477,7 @@
                             aria-expanded="false"
                             aria-controls="reportsSubmenu">
                         <span class="management-nav-toggle-left">
-                            <span>▤</span> Reports
+                            <span>📊</span> Reports
                         </span>
                         <span class="management-nav-chevron">▾</span>
                     </button>
@@ -509,7 +534,6 @@
                     <a href="#report-unit-occupancy" data-report="unit-occupancy" class="management-nav-subitem">Unit Occupancy Report</a>
                 </div>
             </div>
-            {% endwith %}
         </nav>
 
         <div class="management-sidebar-bottom">

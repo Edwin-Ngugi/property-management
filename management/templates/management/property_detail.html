@@ -17,24 +17,6 @@
             gap: .75rem;
             flex-wrap: wrap;
         }
-        .water-readings-link {
-            display: inline-flex;
-            align-items: center;
-            gap: .4rem;
-            padding: .48rem .9rem;
-            border-radius: 6px;
-            background: #0f766e;
-            color: #ffffff;
-            font-size: .85rem;
-            font-weight: 600;
-            text-decoration: none;
-            border: 1px solid #0f766e;
-            transition: background-color 0.15s ease;
-        }
-        .water-readings-link:hover {
-            background: #115e59;
-            border-color: #115e59;
-        }
         .action-link {
             display: inline-flex;
             align-items: center;
@@ -136,11 +118,6 @@
                         </p>
                     </div>
                     <div class="page-header-actions">
-                        {% if property.water_billing_mode != "INCLUDED_IN_RENT" and property.water_billing_mode != "NONE" %}
-                            <a href="{% url 'property-water-readings' property.pk %}" class="water-readings-link">
-                                💧 Record Water Readings
-                            </a>
-                        {% endif %}
                         <a href="{% url 'property-analysis-detail' property.pk %}" class="action-link">
                             Financial Analysis
                         </a>
@@ -210,4 +187,3 @@
 
 </body>
 </html>
-```[cite: 7]

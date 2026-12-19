@@ -1,0 +1,410 @@
+{% extends "management/base.html" %}
+{% load static %}
+
+{% block title %}Utilities Management | Makazi Pro{% endblock %}
+
+{% block extra_css %}
+<style>
+    .utilities-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 1rem;
+        flex-wrap: wrap;
+        margin-bottom: 1.25rem;
+    }
+
+    .utilities-header h1 {
+        font-size: clamp(1.25rem, 1.8vw, 1.6rem);
+        font-weight: 700;
+        color: #0f172a;
+        margin: 0 0 0.25rem;
+    }
+
+    .utilities-header p {
+        font-size: 0.9rem;
+        color: #64748b;
+        margin: 0;
+    }
+
+    .utilities-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        flex-wrap: wrap;
+    }
+
+    .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 1rem;
+        margin-bottom: 1.25rem;
+    }
+
+    .kpi-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 1rem 1.15rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+    }
+
+    .kpi-label {
+        font-size: 0.78rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #64748b;
+    }
+
+    .kpi-value {
+        font-size: 1.35rem;
+        font-weight: 700;
+        color: #0f172a;
+    }
+
+    .kpi-value.is-success { color: #0f766e; }
+    .kpi-value.is-danger { color: #dc2626; }
+    .kpi-value.is-primary { color: #2563eb; }
+
+    .filter-card,
+    .table-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        margin-bottom: 1.25rem;
+    }
+
+    .filter-card {
+        padding: 1rem 1.15rem;
+    }
+
+    .filter-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+        gap: 0.75rem;
+        align-items: end;
+    }
+
+    .filter-group label {
+        display: block;
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: #475569;
+        margin-bottom: 0.3rem;
+    }
+
+    .table-card-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0.9rem 1.15rem;
+        border-bottom: 1px solid #e2e8f0;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+    }
+
+    .table-card-header h2 {
+        font-size: 1rem;
+        font-weight: 700;
+        color: #0f172a;
+        margin: 0;
+    }
+
+    .charge-pill {
+        display: inline-block;
+        padding: 0.2rem 0.55rem;
+        font-size: 0.75rem;
+        font-weight: 600;
+        border-radius: 999px;
+        background: #eff6ff;
+        color: #1d4ed8;
+        white-space: nowrap;
+    }
+
+    .charge-pill.water {
+        background: #ccfbf1;
+        color: #0f766e;
+    }
+
+    .status-badge {
+        display: inline-block;
+        padding: 0.22rem 0.6rem;
+        font-size: 0.75rem;
+        font-weight: 600;
+        border-radius: 999px;
+        white-space: nowrap;
+    }
+
+    .status-paid { background: #dcfce7; color: #166534; }
+    .status-unpaid { background: #fef3c7; color: #92400e; }
+    .status-partial { background: #e0f2fe; color: #075985; }
+    .status-overdue { background: #fee2e2; color: #991b1b; }
+    .status-cancelled { background: #f1f5f9; color: #475569; }
+
+    .utilities-table th {
+        font-size: 0.76rem;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: #475569;
+        background: #f8fafc;
+        white-space: nowrap;
+    }
+
+    .utilities-table td {
+        font-size: 0.87rem;
+        vertical-align: middle;
+    }
+
+    .num-col {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+    }
+
+    .meter-range {
+        font-size: 0.8rem;
+        color: #475569;
+        white-space: nowrap;
+    }
+
+    @media (max-width: 991.98px) {
+        .kpi-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+
+    @media (max-width: 575.98px) {
+        .kpi-grid {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="utilities-header">
+    <div>
+        <h1>💧 Utilities &amp; Metered Billing</h1>
+        <p>Track water readings, internet, and non-rent utility invoices across your properties.</p>
+    </div>
+
+    <div class="utilities-actions">
+        {% if metered_properties %}
+            {% if selected_property and selected_property in metered_properties %}
+                <a href="{% url 'property-water-readings' selected_property.pk %}" class="btn btn-sm" style="background:#0f766e;color:#fff;">
+                    💧 Record Water Readings ({{ selected_property.name }})
+                </a>
+            {% elif metered_properties|length == 1 %}
+                <a href="{% url 'property-water-readings' metered_properties.0.pk %}" class="btn btn-sm" style="background:#0f766e;color:#fff;">
+                    💧 Record Water Readings
+                </a>
+            {% else %}
+                <div class="dropdown">
+                    <button class="btn btn-sm dropdown-toggle" type="button" id="waterReadingsMenu" data-bs-toggle="dropdown" aria-expanded="false" style="background:#0f766e;color:#fff;">
+                        💧 Record Water Readings
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="waterReadingsMenu">
+                        {% for prop in metered_properties %}
+                            <li>
+                                <a class="dropdown-item" href="{% url 'property-water-readings' prop.pk %}">
+                                    {{ prop.name }}
+                                </a>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            {% endif %}
+        {% endif %}
+
+        <a href="{% url 'management-invoice-create-single' %}?charge_type=WATER{% if selected_property %}&property={{ selected_property.pk }}{% endif %}" class="btn btn-outline-primary btn-sm">
+            🧾 Record Water Bill
+        </a>
+
+        <a href="{% url 'management-invoice-create-single' %}{% if selected_property %}?property={{ selected_property.pk }}{% endif %}" class="btn btn-primary btn-sm">
+            + Create Utility Invoice
+        </a>
+    </div>
+</div>
+
+<!-- KPI SUMMARY -->
+<div class="kpi-grid">
+    <div class="kpi-card">
+        <span class="kpi-label">Total Billed</span>
+        <span class="kpi-value">KSh {{ total_billed|floatformat:2 }}</span>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Total Collected</span>
+        <span class="kpi-value is-success">KSh {{ total_collected|floatformat:2 }}</span>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Outstanding Balance</span>
+        <span class="kpi-value is-danger">KSh {{ total_outstanding|floatformat:2 }}</span>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Units Consumed</span>
+        <span class="kpi-value is-primary">{{ total_units_consumed|floatformat:2 }}</span>
+    </div>
+</div>
+
+<!-- FILTERS -->
+<div class="filter-card">
+    <form method="get" action="{% url 'management-utilities' %}" class="filter-grid">
+        <div class="filter-group">
+            <label for="filterSearch">Search</label>
+            <input type="text"
+                   id="filterSearch"
+                   name="search"
+                   value="{{ search_query }}"
+                   class="form-control form-control-sm"
+                   placeholder="Invoice #, unit, tenant...">
+        </div>
+
+        <div class="filter-group">
+            <label for="filterProperty">Property</label>
+            <select id="filterProperty" name="property" class="form-select form-select-sm">
+                <option value="">All Properties</option>
+                {% for prop in properties %}
+                    <option value="{{ prop.pk }}" {% if selected_property_id == prop.pk|stringformat:"s" %}selected{% endif %}>
+                        {{ prop.name }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="filter-group">
+            <label for="filterType">Utility Type</label>
+            <select id="filterType" name="charge_type" class="form-select form-select-sm">
+                <option value="ALL" {% if selected_type == "ALL" %}selected{% endif %}>All Utilities</option>
+                {% for code, label in utility_choices %}
+                    <option value="{{ code }}" {% if selected_type == code %}selected{% endif %}>
+                        {{ label }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="filter-group">
+            <label for="filterStatus">Status</label>
+            <select id="filterStatus" name="status" class="form-select form-select-sm">
+                <option value="ALL" {% if selected_status == "ALL" %}selected{% endif %}>All Statuses</option>
+                {% for code, label in status_choices %}
+                    <option value="{{ code }}" {% if selected_status == code %}selected{% endif %}>
+                        {{ label }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="filter-group">
+            <label for="filterMonth">Billing Month</label>
+            <input type="month"
+                   id="filterMonth"
+                   name="billing_month"
+                   value="{{ billing_month_value }}"
+                   class="form-control form-control-sm">
+        </div>
+
+        <div class="filter-group" style="display:flex;gap:0.45rem;">
+            <button type="submit" class="btn btn-dark btn-sm flex-grow-1">Filter</button>
+            <a href="{% url 'management-utilities' %}" class="btn btn-outline-secondary btn-sm">Reset</a>
+        </div>
+    </form>
+</div>
+
+<!-- UTILITY INVOICES TABLE -->
+<div class="table-card">
+    <div class="table-card-header">
+        <h2>Utility Invoices</h2>
+        <span class="text-muted small">{{ invoices|length }} record{{ invoices|length|pluralize }}</span>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-hover mb-0 utilities-table">
+            <thead>
+                <tr>
+                    <th>Invoice #</th>
+                    <th>Property &amp; Unit</th>
+                    <th>Tenant</th>
+                    <th>Type</th>
+                    <th>Month</th>
+                    <th>Meter Readings</th>
+                    <th class="num-col">Units</th>
+                    <th class="num-col">Billed (KSh)</th>
+                    <th class="num-col">Paid (KSh)</th>
+                    <th class="num-col">Balance (KSh)</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for inv in invoices %}
+                <tr>
+                    <td>
+                        <strong>{{ inv.invoice_number|default:inv.id }}</strong>
+                    </td>
+                    <td>
+                        <div class="fw-semibold">{{ inv.lease.unit.property.name }}</div>
+                        <div class="text-muted small">Unit {{ inv.lease.unit.unit_number }}</div>
+                    </td>
+                    <td>
+                        {% if inv.lease.tenant and inv.lease.tenant.user %}
+                            {{ inv.lease.tenant.user.get_full_name|default:inv.lease.tenant.user.username }}
+                        {% else %}
+                            {{ inv.lease.tenant|default:"—" }}
+                        {% endif %}
+                    </td>
+                    <td>
+                        <span class="charge-pill {% if inv.charge_type == 'WATER' %}water{% endif %}">
+                            {{ inv.get_charge_type_display }}
+                        </span>
+                    </td>
+                    <td class="text-nowrap">
+                        {{ inv.billing_month|date:"M Y"|default:"—" }}
+                    </td>
+                    <td>
+                        {% if inv.previous_reading is not None or inv.current_reading is not None %}
+                            <span class="meter-range">
+                                {{ inv.previous_reading|floatformat:2|default:"0.00" }} → {{ inv.current_reading|floatformat:2|default:"0.00" }}
+                            </span>
+                        {% else %}
+                            <span class="text-muted">—</span>
+                        {% endif %}
+                    </td>
+                    <td class="num-col">
+                        {% if inv.units_consumed is not None %}
+                            {{ inv.units_consumed|floatformat:2 }}
+                        {% else %}
+                            —
+                        {% endif %}
+                    </td>
+                    <td class="num-col fw-semibold">{{ inv.amount_due|floatformat:2 }}</td>
+                    <td class="num-col text-success">{{ inv.amount_paid|floatformat:2 }}</td>
+                    <td class="num-col {% if inv.balance > 0 %}text-danger fw-semibold{% endif %}">
+                        {{ inv.balance|floatformat:2 }}
+                    </td>
+                    <td>
+                        <span class="status-badge status-{{ inv.status|lower }}">
+                            {{ inv.get_status_display }}
+                        </span>
+                    </td>
+                    <td class="text-nowrap">
+                        <a href="{% url 'management-invoice-detail' inv.pk %}" class="btn btn-outline-primary btn-sm py-0 px-2">
+                            View
+                        </a>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="12" class="text-center py-4 text-muted">
+                        No utility invoices match your current filters.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

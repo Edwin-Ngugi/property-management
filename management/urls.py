@@ -37,6 +37,7 @@ from .views import (
     report_deposits_view,
     report_payment_statement_view,
     kra_mri_report_view,
+    management_utilities_view,
 )
 
 from .reminders import send_arrears_reminder_view
@@ -117,6 +118,8 @@ urlpatterns = [
         process_vacation_request,
         name="process_vacation_request",
     ),
+
+    path("utilities/", management_utilities_view, name="management-utilities"),
 
     path(
         "properties/<int:pk>/water-readings/",
