@@ -4260,7 +4260,6 @@ def management_utilities_view(request):
     today = timezone.localdate()
 
     # Determine utility charge types dynamically from your RentInvoice model
-    # Adjust the excluded/included values to match your RentInvoice.ChargeType choices
     all_charge_choices = list(RentInvoice.ChargeType.choices)
     utility_charge_types = [
         code for code, _ in all_charge_choices
@@ -4327,10 +4326,38 @@ def management_utilities_view(request):
         output_field=DecimalField(),
     )
 
+    # Compute meter consumption from previous_reading and current_reading instead of
+    # non-existent units_consumed field; clamp negative differences to 0.00.
+    meter_delta_expr = ExpressionWrapper(
+        Coalesce(F("current_reading"), Value(Decimal("0.00")), output_field=DecimalField())
+        - Coalesce(F("previous_reading"), Value(Decimal("0.00")), output_field=DecimalField()),
+        output_field=DecimalField(),
+    )
+    units_consumed_expr = Coalesce(
+        Sum(
+            Case(
+                When(
+                    charge_type=RentInvoice.ChargeType.WATER,
+                    current_reading__isnull=False,
+                    previous_reading__isnull=False,
+                    then=Case(
+                        When(meter_delta_expr__gt=Decimal("0.00"), then=meter_delta_expr),
+                        default=Value(Decimal("0.00")),
+                        output_field=DecimalField(),
+                    ),
+                ),
+                default=Value(Decimal("0.00")),
+                output_field=DecimalField(),
+            )
+        ),
+        Value(Decimal("0.00")),
+        output_field=DecimalField(),
+    )
+
     totals = invoices_qs.aggregate(
         total_billed=Coalesce(Sum("amount_due"), Value(Decimal("0.00")), output_field=DecimalField()),
         total_collected=Coalesce(Sum("amount_paid"), Value(Decimal("0.00")), output_field=DecimalField()),
-        total_units_consumed=Coalesce(Sum("units_consumed"), Value(Decimal("0.00")), output_field=DecimalField()),
+        total_units_consumed=units_consumed_expr,
     )
     total_outstanding = (
         invoices_qs.annotate(balance=balance_expr)
