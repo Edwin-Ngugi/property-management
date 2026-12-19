@@ -218,7 +218,7 @@ def _date_lookup_prefix(model_cls, field_name):
 @management_access_required
 def management_dashboard(request):
     """
-    Main PropertyPro management dashboard.
+    Main Maskani Pro management dashboard.
     Focuses on aggregate business performance metrics, optional property filtering,
     and occupancy rate analytics.
     """
@@ -1982,7 +1982,7 @@ def kra_mri_report_view(request):
         col_count = len(headers)
 
         ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=col_count)
-        ws["A1"] = "PROPERTYPRO — KRA MONTHLY RENTAL INCOME (MRI) REPORT"
+        ws["A1"] = "PROPERTY — KRA MONTHLY RENTAL INCOME (MRI) REPORT"
         ws["A1"].font = Font(bold=True, size=13, color="FFFFFF")
         ws["A1"].fill = PatternFill("solid", fgColor="1E3A8A")
         ws["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
@@ -2063,7 +2063,7 @@ def kra_mri_report_view(request):
         ws_hist = wb.create_sheet(title="Monthly History")
         hist_headers = ["Month", "Gross Rent (KSh)", "MRI Due (KSh)", "Pending (KSh)", "Remitted (KSh)", "Net Rent (KSh)", "Status"]
         ws_hist.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(hist_headers))
-        ws_hist["A1"] = "PROPERTYPRO — KRA MRI MONTHLY HISTORY"
+        ws_hist["A1"] = "PROPERTY — KRA MRI MONTHLY HISTORY"
         ws_hist["A1"].font = Font(bold=True, size=13, color="FFFFFF")
         ws_hist["A1"].fill = PatternFill("solid", fgColor="1E3A8A")
         ws_hist["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
@@ -4108,7 +4108,7 @@ def generate_financial_pdf(request, property_id):
             topMargin=36,
             bottomMargin=36,
             title=f"{property_obj.name} - Financial Report",
-            author="PropertyPro",
+            author="Maskani Pro Management",
         )
         styles = getSampleStyleSheet()
         title_style = ParagraphStyle("DocTitle", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=16, leading=20, alignment=1, textColor=colors.HexColor("#0f172a"))
@@ -4120,7 +4120,7 @@ def generate_financial_pdf(request, property_id):
         elements = [
             Table(
                 [
-                    [Paragraph(f"PROPERTYPRO FINANCIAL & OCCUPANCY REPORT<br/><font color='#475569'>{property_obj.name}</font>", title_style)],
+                    [Paragraph(f"PROPERTY FINANCIAL & OCCUPANCY REPORT<br/><font color='#475569'>{property_obj.name}</font>", title_style)],
                     [Paragraph(f"<b>Generated:</b> {datetime.now().strftime('%d %b %Y, %H:%M')} &nbsp;|&nbsp; <b>Range:</b> {date_heading}", meta_style)],
                 ],
                 colWidths=[540],

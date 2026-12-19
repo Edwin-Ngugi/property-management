@@ -113,7 +113,7 @@ def _build_invoice_pdf_bytes(
     monthly_rent: Decimal | None = None,
     unit_number: str = "",
 ) -> bytes:
-    """Generates a styled PDF invoice or statement matching the PropertyPro invoice layout."""
+    """Generates a styled PDF invoice or statement matching the Maskani Pro invoice layout."""
     buffer = BytesIO()
     doc = SimpleDocTemplate(
         buffer,
@@ -236,8 +236,8 @@ def _build_invoice_pdf_bytes(
         status_text = "Unpaid"
 
     left_header = [
-        Paragraph("PropertyPro Management", brand_title),
-        Paragraph((property_name or "PropertyPro").upper(), brand_sub),
+        Paragraph("Maskani Pro Management", brand_title),
+        Paragraph((property_name or "Maskani Pro").upper(), brand_sub),
     ]
     badge_table = Table(
         [[Paragraph(type_text, desc_title), Paragraph(status_text, desc_sub)]],
@@ -296,7 +296,7 @@ def _build_invoice_pdf_bytes(
     prop_lines = [
         Paragraph("PROPERTY &amp; LEASE", meta_label),
         Spacer(1, 3),
-        Paragraph((property_name or "PropertyPro").upper(), meta_val_bold),
+        Paragraph((property_name or "Maskani Pro").upper(), meta_val_bold),
     ]
     if unit_clean:
         prop_lines.append(Paragraph(f"Unit Number: <b>{unit_clean}</b>", meta_val))
@@ -634,7 +634,7 @@ def send_arrears_reminder_view(request, tenant_id):
     lease_obj = getattr(first_inv, "lease", None)
     unit_obj = getattr(lease_obj, "unit", None)
     prop_obj = getattr(unit_obj, "property", None)
-    property_name = getattr(prop_obj, "name", None) or "PropertyPro"
+    property_name = getattr(prop_obj, "name", None) or "Maskani Pro"
     unit_number = getattr(unit_obj, "unit_number", "") or ""
     unit_phrase = f" (Unit {unit_number})" if unit_number else ""
 

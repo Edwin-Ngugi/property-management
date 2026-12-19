@@ -348,7 +348,7 @@ EMAIL_HOST_PASSWORD = os.environ.get(
 
 DEFAULT_FROM_EMAIL = os.environ.get(
     "DEFAULT_FROM_EMAIL",
-    "PropertyPro <no-reply@melvexbusinesssolutions.com>",
+    "Maskani Pro <no-reply@melvexbusinesssolutions.com>",
 )
 
 
