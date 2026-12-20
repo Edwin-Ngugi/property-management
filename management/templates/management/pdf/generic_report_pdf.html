@@ -1,0 +1,41 @@
+{% extends "management/pdf/report_base.html" %}
+
+{% block pdf_content %}
+  <div class="header">
+    <div>
+      <h1 class="title">{{ title }}</h1>
+      {% if subtitle %}<div style="font-size:8.5pt;color:#64748b;margin-top:2px;">{{ subtitle }}</div>{% endif %}
+    </div>
+    <div class="meta">
+      <div>Generated: {{ generated_at|date:"d M Y H:i" }}</div>
+    </div>
+  </div>
+
+  {% if kpis %}
+  <div class="kpis">
+    {% for kpi in kpis %}
+      <div class="kpi">
+        <div class="kpi-label">{{ kpi.label }}</div>
+        <div class="kpi-val">{{ kpi.value }}</div>
+      </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if headers and rows %}
+  <table>
+    <thead>
+      <tr>
+        {% for h in headers %}<th>{{ h }}</th>{% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+        <tr>
+          {% for cell in row %}<td>{{ cell }}</td>{% endfor %}
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+{% endblock %}

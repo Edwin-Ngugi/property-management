@@ -1,4 +1,5 @@
 import io
+from django.template import TemplateDoesNotExist
 from django.template.loader import render_to_string
 from django.utils import timezone
 from reportlab.lib import colors
@@ -12,6 +13,8 @@ try:
 except ImportError:
     WEASYPRINT_AVAILABLE = False
 
+DEFAULT_PDF_TEMPLATE = "management/pdf/generic_report_pdf.html"
+
 
 def render_report_pdf(
     request,
@@ -24,16 +27,24 @@ def render_report_pdf(
     rows: list[list[str]] | None = None,
     orientation: str = "portrait",
 ) -> bytes:
-    """Render a report PDF via WeasyPrint, falling back to ReportLab if unavailable."""
+    """Render a report PDF via WeasyPrint, falling back to a generic template or ReportLab."""
     enriched_context = {
         **context,
+        "title": title,
+        "subtitle": subtitle,
+        "headers": headers,
+        "rows": rows,
         "generated_at": timezone.localtime(),
         "is_pdf": True,
         "orientation": orientation,
     }
-    html = render_to_string(template_name, enriched_context, request=request)
 
     if WEASYPRINT_AVAILABLE:
+        try:
+            html = render_to_string(template_name, enriched_context, request=request)
+        except TemplateDoesNotExist:
+            html = render_to_string(DEFAULT_PDF_TEMPLATE, enriched_context, request=request)
+
         base_url = request.build_absolute_uri("/") if request else None
         return HTML(string=html, base_url=base_url).write_pdf()
 
@@ -51,10 +62,18 @@ def render_report_pdf(
     )
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle(
-        "ReportTitle", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=14, textColor=colors.HexColor("#0f172a")
+        "ReportTitle",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=14,
+        textColor=colors.HexColor("#0f172a"),
     )
     sub_style = ParagraphStyle(
-        "ReportSub", parent=styles["Normal"], fontName="Helvetica", fontSize=8.5, textColor=colors.HexColor("#64748b")
+        "ReportSub",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=8.5,
+        textColor=colors.HexColor("#64748b"),
     )
 
     story = [Paragraph(title, title_style)]
