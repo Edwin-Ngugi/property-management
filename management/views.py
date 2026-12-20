@@ -5697,4 +5697,59 @@ def reconcile_equity_log_view(request, log_id):
     )
     return redirect("management-payments-list")
 
+from django.template import TemplateDoesNotExist
+from django.db.models.functions import Coalesce, Greatest
 
+DEFAULT_PDF_TEMPLATE = "management/pdf/generic_report_pdf.html"
+
+
+def render_report_pdf_response(
+    request,
+    *,
+    filename: str,
+    title: str,
+    subtitle: str,
+    template_name: str,
+    context: dict,
+    headers: list[str],
+    rows: list[list[str]],
+    orientation: str = "landscape",
+    inline: bool = True,
+) -> HttpResponse:
+    """Render a server-side PDF via WeasyPrint with template and ReportLab fallbacks."""
+    enriched = {
+        **context,
+        "title": title,
+        "subtitle": subtitle,
+        "headers": headers,
+        "rows": rows,
+        "generated_at": timezone.localtime(),
+        "orientation": orientation,
+        "is_pdf": True,
+    }
+    html = None
+    if WEASYPRINT_AVAILABLE:
+        try:
+            html = render_to_string(template_name, enriched, request=request)
+        except TemplateDoesNotExist:
+            try:
+                html = render_to_string(DEFAULT_PDF_TEMPLATE, enriched, request=request)
+            except TemplateDoesNotExist:
+                html = None
+
+    if WEASYPRINT_AVAILABLE and html is not None:
+        base_url = request.build_absolute_uri("/") if request else None
+        pdf_bytes = HTML(string=html, base_url=base_url).write_pdf()
+    else:
+        pdf_bytes = _build_reportlab_table_pdf(
+            title=title,
+            subtitle=subtitle,
+            headers=headers,
+            rows=rows,
+            landscape_mode=(orientation == "landscape"),
+        )
+
+    disposition = "inline" if inline else "attachment"
+    response = HttpResponse(pdf_bytes, content_type="application/pdf")
+    response["Content-Disposition"] = f'{disposition}; filename="{filename}"'
+    return response
