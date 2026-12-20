@@ -19,7 +19,7 @@
       <div class="card border-0 shadow-sm h-100">
         <div class="card-body">
           <div class="text-muted small">Total Collected</div>
-          <div class="fs-4 fw-bold text-success">KES {{ total_completed|intcomma }}</div>
+          <div class="fs-4 fw-bold text-success">KES {{ total_completed|default:0|floatformat:2|intcomma }}</div>
         </div>
       </div>
     </div>
@@ -27,15 +27,15 @@
       <div class="card border-0 shadow-sm h-100">
         <div class="card-body">
           <div class="text-muted small">Equity Bank (Auto-Matched)</div>
-          <div class="fs-4 fw-bold text-primary">KES {{ total_equity|intcomma }}</div>
+          <div class="fs-4 fw-bold text-primary">KES {{ total_equity|default:0|floatformat:2|intcomma }}</div>
         </div>
       </div>
     </div>
     <div class="col-md-4">
       <div class="card border-0 shadow-sm h-100">
         <div class="card-body">
-          <div class="text-muted small">Unmatched Equity Credits ({{ unmatched_count }})</div>
-          <div class="fs-4 fw-bold text-warning">KES {{ unmatched_total|intcomma }}</div>
+          <div class="text-muted small">Unmatched Equity Credits ({{ unmatched_count|default:0 }})</div>
+          <div class="fs-4 fw-bold text-warning">KES {{ unmatched_total|default:0|floatformat:2|intcomma }}</div>
         </div>
       </div>
     </div>
@@ -63,57 +63,29 @@
         <tbody>
           {% for log in unmatched_logs %}
           <tr>
-            <td class="fw-semibold">{{ log.bank_reference }}</td>
+            <td class="fw-semibold text-nowrap">{{ log.bank_reference }}</td>
             <td>{{ log.bill_reference|default:"—" }}</td>
             <td>
               {{ log.payer_name|default:"Unknown" }}
               {% if log.payer_phone %}<div class="small text-muted">{{ log.payer_phone }}</div>{% endif %}
             </td>
             <td>{{ log.account_number|default:"—" }}</td>
-            <td class="text-end fw-semibold">{{ log.amount|intcomma }}</td>
-            <td class="text-end">
+            <td class="text-end fw-semibold text-nowrap">{{ log.amount|floatformat:2|intcomma }}</td>
+            <td class="text-end text-nowrap">
               <button
                 type="button"
-                class="btn btn-sm btn-warning"
+                class="btn btn-sm btn-warning allocate-btn"
                 data-bs-toggle="modal"
-                data-bs-target="#reconcileModal{{ log.id }}"
+                data-bs-target="#reconcileModal"
+                data-action-url="{% url 'management-reconcile-equity-log' log.id %}"
+                data-bank-ref="{{ log.bank_reference }}"
+                data-bill-ref="{{ log.bill_reference|default:'—' }}"
+                data-amount="{{ log.amount|floatformat:2|intcomma }}"
               >
                 Allocate
               </button>
             </td>
           </tr>
-
-          <!-- Allocate Modal -->
-          <div class="modal fade" id="reconcileModal{{ log.id }}" tabindex="-1" aria-hidden="true">
-            <div class="modal-dialog">
-              <form method="post" action="{% url 'management-reconcile-equity-log' log.id %}" class="modal-content">
-                {% csrf_token %}
-                <div class="modal-header">
-                  <h5 class="modal-title">Allocate {{ log.bank_reference }}</h5>
-                  <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body">
-                  <p class="small text-muted mb-2">
-                    Amount: <strong>KES {{ log.amount|intcomma }}</strong><br>
-                    Ref: <strong>{{ log.bill_reference|default:"—" }}</strong>
-                  </p>
-                  <label class="form-label">Select Open Invoice</label>
-                  <select name="invoice_id" class="form-select" required>
-                    <option value="">— Choose Invoice —</option>
-                    {% for inv in open_invoices %}
-                    <option value="{{ inv.id }}">
-                      {{ inv.invoice_number }} | {{ inv.lease.unit.property.name }} - Unit {{ inv.lease.unit.unit_number }} | Due KES {{ inv.amount_due|intcomma }} (Paid {{ inv.amount_paid|intcomma }})
-                    </option>
-                    {% endfor %}
-                  </select>
-                </div>
-                <div class="modal-footer">
-                  <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
-                  <button type="submit" class="btn btn-primary">Confirm &amp; Post Payment</button>
-                </div>
-              </form>
-            </div>
-          </div>
           {% endfor %}
         </tbody>
       </table>
@@ -121,23 +93,69 @@
   </div>
   {% endif %}
 
+  <!-- Single Reusable Allocate Modal -->
+  <div class="modal fade" id="reconcileModal" tabindex="-1" aria-labelledby="reconcileModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+      <form method="post" id="reconcileForm" class="modal-content">
+        {% csrf_token %}
+        <div class="modal-header">
+          <h5 class="modal-title" id="reconcileModalLabel">Allocate Equity Credit</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small text-muted mb-3">
+            Amount: <strong id="modalAmount">—</strong><br>
+            Bill Ref: <strong id="modalBillRef">—</strong>
+          </p>
+
+          <label for="invoiceFilterInput" class="form-label small">Filter Invoices</label>
+          <input
+            type="text"
+            id="invoiceFilterInput"
+            class="form-control form-control-sm mb-2"
+            placeholder="Type invoice #, property, or unit..."
+          >
+
+          <label for="invoiceSelect" class="form-label">Select Open Invoice</label>
+          <select name="invoice_id" id="invoiceSelect" class="form-select" required>
+            <option value="">— Choose Invoice —</option>
+            {% for inv in open_invoices %}
+            <option
+              value="{{ inv.id }}"
+              data-search="{{ inv.invoice_number|lower }} {{ inv.lease.unit.property.name|lower }} {{ inv.lease.unit.unit_number|lower }}"
+            >
+              {{ inv.invoice_number }} | {{ inv.lease.unit.property.name }} - Unit {{ inv.lease.unit.unit_number }} | Due KES {{ inv.amount_due|floatformat:2|intcomma }} (Paid {{ inv.amount_paid|floatformat:2|intcomma }})
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Confirm &amp; Post Payment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Filter Bar -->
   <form method="get" class="card border-0 shadow-sm mb-3">
     <div class="card-body row g-2 align-items-end">
       <div class="col-md-3">
-        <label class="form-label small mb-1">Property</label>
-        <select name="property" class="form-select form-select-sm">
+        <label for="filterProperty" class="form-label small mb-1">Property</label>
+        <select name="property" id="filterProperty" class="form-select form-select-sm">
           <option value="">All Properties</option>
           {% for prop in properties %}
-          <option value="{{ prop.id }}" {% if selected_property_id == prop.id|stringformat:"s" %}selected{% endif %}>
+          <option value="{{ prop.id }}" {% if selected_property_id == prop.id|stringformat:"s" or selected_property and selected_property.id == prop.id %}selected{% endif %}>
             {{ prop.name }}
           </option>
+          {% empty %}
+          <option value="" disabled>No properties</option>
           {% endfor %}
         </select>
       </div>
       <div class="col-md-2">
-        <label class="form-label small mb-1">Method</label>
-        <select name="method" class="form-select form-select-sm">
+        <label for="filterMethod" class="form-label small mb-1">Method</label>
+        <select name="method" id="filterMethod" class="form-select form-select-sm">
           <option value="ALL" {% if selected_method == "ALL" %}selected{% endif %}>All Methods</option>
           <option value="EQUITY" {% if selected_method == "EQUITY" %}selected{% endif %}>Equity Bank</option>
           <option value="MPESA" {% if selected_method == "MPESA" %}selected{% endif %}>M-Pesa</option>
@@ -145,8 +163,8 @@
         </select>
       </div>
       <div class="col-md-2">
-        <label class="form-label small mb-1">Status</label>
-        <select name="status" class="form-select form-select-sm">
+        <label for="filterStatus" class="form-label small mb-1">Status</label>
+        <select name="status" id="filterStatus" class="form-select form-select-sm">
           <option value="ALL" {% if selected_status == "ALL" %}selected{% endif %}>All</option>
           <option value="COMPLETED" {% if selected_status == "COMPLETED" %}selected{% endif %}>Completed</option>
           <option value="PENDING" {% if selected_status == "PENDING" %}selected{% endif %}>Pending</option>
@@ -154,8 +172,15 @@
         </select>
       </div>
       <div class="col-md-3">
-        <label class="form-label small mb-1">Search</label>
-        <input type="text" name="search" value="{{ search_query }}" class="form-control form-control-sm" placeholder="Ref, INV-..., unit, phone">
+        <label for="filterSearch" class="form-label small mb-1">Search</label>
+        <input
+          type="text"
+          name="search"
+          id="filterSearch"
+          value="{{ search_query }}"
+          class="form-control form-control-sm"
+          placeholder="Ref, INV-..., unit, phone"
+        >
       </div>
       <div class="col-md-2 d-flex gap-1">
         <button type="submit" class="btn btn-primary btn-sm w-100">Filter</button>
@@ -182,24 +207,24 @@
         <tbody>
           {% for payment in payments %}
           <tr>
-            <td class="small">{{ payment.payment_date|date:"Y-m-d H:i"|default:"—" }}</td>
+            <td class="small text-nowrap">{{ payment.payment_date|date:"Y-m-d H:i"|default:"—" }}</td>
             <td class="fw-semibold">{{ payment.transaction_reference|default:"—" }}</td>
             <td>
               {{ payment.invoice.lease.unit.property.name }}
               <div class="small text-muted">Unit {{ payment.invoice.lease.unit.unit_number }}</div>
             </td>
-            <td>{{ payment.invoice.invoice_number }}</td>
-            <td><span class="badge bg-light text-dark border">{{ payment.method }}</span></td>
+            <td class="text-nowrap">{{ payment.invoice.invoice_number }}</td>
+            <td><span class="badge bg-light text-dark border">{{ payment.get_method_display|default:payment.method }}</span></td>
             <td>
               {% if payment.status == "COMPLETED" %}
                 <span class="badge bg-success">Completed</span>
               {% elif payment.status == "PENDING" %}
                 <span class="badge bg-warning text-dark">Pending</span>
               {% else %}
-                <span class="badge bg-danger">{{ payment.status }}</span>
+                <span class="badge bg-danger">{{ payment.get_status_display|default:payment.status }}</span>
               {% endif %}
             </td>
-            <td class="text-end fw-semibold">{{ payment.amount|intcomma }}</td>
+            <td class="text-end fw-semibold text-nowrap">{{ payment.amount|floatformat:2|intcomma }}</td>
           </tr>
           {% empty %}
           <tr>
@@ -211,4 +236,48 @@
     </div>
   </div>
 </div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  const modalEl = document.getElementById("reconcileModal");
+  const formEl = document.getElementById("reconcileForm");
+  const titleEl = document.getElementById("reconcileModalLabel");
+  const amountEl = document.getElementById("modalAmount");
+  const billRefEl = document.getElementById("modalBillRef");
+  const filterInput = document.getElementById("invoiceFilterInput");
+  const invoiceSelect = document.getElementById("invoiceSelect");
+
+  if (modalEl && formEl) {
+    modalEl.addEventListener("show.bs.modal", function (event) {
+      const btn = event.relatedTarget;
+      if (!btn) return;
+
+      formEl.action = btn.getAttribute("data-action-url") || "";
+      const bankRef = btn.getAttribute("data-bank-ref") || "";
+      titleEl.textContent = bankRef ? `Allocate ${bankRef}` : "Allocate Equity Credit";
+      amountEl.textContent = `KES ${btn.getAttribute("data-amount") || "0.00"}`;
+      billRefEl.textContent = btn.getAttribute("data-bill-ref") || "—";
+
+      if (filterInput) {
+        filterInput.value = "";
+        filterInput.dispatchEvent(new Event("input"));
+      }
+      if (invoiceSelect) {
+        invoiceSelect.value = "";
+      }
+    });
+  }
+
+  if (filterInput && invoiceSelect) {
+    filterInput.addEventListener("input", function () {
+      const q = filterInput.value.trim().toLowerCase();
+      Array.from(invoiceSelect.options).forEach((opt, idx) => {
+        if (idx === 0) return;
+        const haystack = opt.getAttribute("data-search") || opt.textContent.toLowerCase();
+        opt.hidden = Boolean(q && !haystack.includes(q));
+      });
+    });
+  }
+});
+</script>
 {% endblock %}

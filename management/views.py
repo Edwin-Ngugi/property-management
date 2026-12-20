@@ -843,6 +843,13 @@ def management_payments(request):
         .order_by("-payment_date")
     )
 
+    property_filter = (request.GET.get("property", "") or "").strip()
+    selected_property = None
+    if property_filter.isdigit():
+        selected_property = properties.filter(pk=int(property_filter)).first()
+        if selected_property:
+            payments = payments.filter(invoice__lease__unit__property=selected_property)
+
     status_filter = request.GET.get("status", "ALL")
     search_query = request.GET.get("search", "").strip()
 
@@ -868,6 +875,9 @@ def management_payments(request):
         "management/payment_list.html",
         {
             "payments": payments,
+            "properties": properties,
+            "selected_property": selected_property,
+            "has_properties": properties.exists(),
             "selected_status": status_filter,
             "search_query": search_query,
             "total_received": total_received,
