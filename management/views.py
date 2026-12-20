@@ -4659,7 +4659,7 @@ def payments_list_view(request):
 
     return render(
         request,
-        "management/payments_list.html",
+        "management/payment_list.html",
         {
             "payments": page_obj.object_list,
             "page_obj": page_obj,
