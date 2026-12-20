@@ -4057,42 +4057,76 @@ def report_deposits_view(request):
     )
 
 
+from .access import get_accessible_properties, management_access_required
+
+SETTLED_STATUSES = ("COMPLETED", "PAID", "CONFIRMED", "SUCCESS")
+FAILED_STATUSES = ("FAILED", "REVERSED", "CANCELLED")
+
+
 @management_access_required
 def report_payment_statement_view(request):
     properties = get_accessible_properties(request).order_by("name")
     selected_property_id = request.GET.get("property", "").strip()
-    method_filter = request.GET.get("method", "").strip()
-    status_filter = request.GET.get("status", "").strip()
+    method_filter = request.GET.get("method", "").strip().upper()
+    # Default statements to settled/completed transactions unless explicitly overridden
+    status_filter = request.GET.get("status", "COMPLETED").strip().upper()
     date_from = request.GET.get("date_from", "").strip()
     date_to = request.GET.get("date_to", "").strip()
     search_query = request.GET.get("q", "").strip()
+    export_format = request.GET.get("export", "").strip().lower()
 
     payment_fields = {f.name for f in Payment._meta.get_fields()}
-    date_field = next((f for f in ("payment_date", "paid_at", "transaction_date", "created_at") if f in payment_fields), "id")
+    date_field = next(
+        (f for f in ("payment_date", "paid_at", "transaction_date", "created_at") if f in payment_fields),
+        "id",
+    )
 
-    payments_qs = Payment.objects.all().order_by(f"-{date_field}", "-id")
+    payments_qs = Payment.objects.all()
     rel_paths = []
     if "invoice" in payment_fields:
         payments_qs = payments_qs.filter(invoice__lease__unit__property__in=properties)
-        rel_paths.extend(["invoice", "invoice__lease", "invoice__lease__unit", "invoice__lease__unit__property", "invoice__lease__tenant", "invoice__lease__tenant__user"])
+        rel_paths.extend([
+            "invoice",
+            "invoice__lease",
+            "invoice__lease__unit",
+            "invoice__lease__unit__property",
+            "invoice__lease__tenant",
+            "invoice__lease__tenant__user",
+        ])
     elif "lease" in payment_fields:
         payments_qs = payments_qs.filter(lease__unit__property__in=properties)
-        rel_paths.extend(["lease", "lease__unit", "lease__unit__property", "lease__tenant", "lease__tenant__user"])
+        rel_paths.extend([
+            "lease",
+            "lease__unit",
+            "lease__unit__property",
+            "lease__tenant",
+            "lease__tenant__user",
+        ])
     if rel_paths:
         payments_qs = payments_qs.select_related(*rel_paths)
 
     if selected_property_id.isdigit():
+        prop_id = int(selected_property_id)
         if "invoice" in payment_fields:
-            payments_qs = payments_qs.filter(invoice__lease__unit__property_id=int(selected_property_id))
+            payments_qs = payments_qs.filter(invoice__lease__unit__property_id=prop_id)
         elif "lease" in payment_fields:
-            payments_qs = payments_qs.filter(lease__unit__property_id=int(selected_property_id))
+            payments_qs = payments_qs.filter(lease__unit__property_id=prop_id)
 
-    if method_filter and "payment_method" in payment_fields:
-        payments_qs = payments_qs.filter(payment_method=method_filter)
-    elif method_filter and "method" in payment_fields:
-        payments_qs = payments_qs.filter(method=method_filter)
-    if status_filter and "status" in payment_fields:
-        payments_qs = payments_qs.filter(status=status_filter)
+    if method_filter:
+        if "payment_method" in payment_fields:
+            payments_qs = payments_qs.filter(payment_method__iexact=method_filter)
+        elif "method" in payment_fields:
+            payments_qs = payments_qs.filter(method__iexact=method_filter)
+
+    if status_filter and status_filter != "ALL" and "status" in payment_fields:
+        if status_filter == "COMPLETED":
+            payments_qs = payments_qs.filter(status__in=SETTLED_STATUSES)
+        elif status_filter == "FAILED":
+            payments_qs = payments_qs.filter(status__in=FAILED_STATUSES)
+        elif status_filter == "PENDING":
+            payments_qs = payments_qs.exclude(status__in=SETTLED_STATUSES + FAILED_STATUSES)
+        else:
+            payments_qs = payments_qs.filter(status__iexact=status_filter)
 
     if date_from and date_field != "id":
         lookup = f"{date_field}__date__gte" if date_field in ("paid_at", "created_at") else f"{date_field}__gte"
@@ -4106,6 +4140,8 @@ def report_payment_statement_view(request):
         for ref_field in ("reference_number", "reference", "mpesa_receipt_number", "transaction_id"):
             if ref_field in payment_fields:
                 q_filter |= Q(**{f"{ref_field}__icontains": search_query})
+        if "invoice" in payment_fields:
+            q_filter |= Q(invoice__invoice_number__icontains=search_query)
         prefix = "invoice__lease__" if "invoice" in payment_fields else ("lease__" if "lease" in payment_fields else "")
         if prefix:
             q_filter |= (
@@ -4117,23 +4153,35 @@ def report_payment_statement_view(request):
         if q_filter:
             payments_qs = payments_qs.filter(q_filter)
 
-    rows = []
-    total_collected = total_pending = Decimal("0.00")
+    # Order chronologically to compute an accurate running ledger balance
+    ordered_payments = list(payments_qs.order_by(date_field, "id"))
 
-    for payment in payments_qs:
+    running_collected = Decimal("0.00")
+    total_collected = Decimal("0.00")
+    total_pending = Decimal("0.00")
+    total_failed = Decimal("0.00")
+    ledger_rows = []
+    dates_seen = []
+
+    for payment in ordered_payments:
         invoice = getattr(payment, "invoice", None)
         lease = getattr(invoice, "lease", None) if invoice else getattr(payment, "lease", None)
         unit = getattr(lease, "unit", None)
         prop = getattr(unit, "property", None)
         tenant_user = getattr(getattr(lease, "tenant", None), "user", None)
-        tenant_name = tenant_user.get_full_name() or tenant_user.username if tenant_user else "Unassigned"
+        tenant_name = (tenant_user.get_full_name() or tenant_user.username) if tenant_user else "Unassigned"
         amount = getattr(payment, "amount", Decimal("0.00")) or Decimal("0.00")
         raw_status = str(getattr(payment, "status", "COMPLETED") or "COMPLETED").upper()
+        tx_date = getattr(payment, date_field, None) if date_field != "id" else None
+        if tx_date:
+            dates_seen.append(tx_date)
 
-        if raw_status in ("COMPLETED", "PAID", "CONFIRMED", "SUCCESS"):
+        if raw_status in SETTLED_STATUSES:
             total_collected += amount
+            running_collected += amount
             status_badge = "completed"
-        elif raw_status in ("FAILED", "REVERSED", "CANCELLED"):
+        elif raw_status in FAILED_STATUSES:
+            total_failed += amount
             status_badge = "failed"
         else:
             total_pending += amount
@@ -4155,19 +4203,45 @@ def report_payment_statement_view(request):
             or getattr(payment, "transaction_id", None)
             or "—"
         )
+        invoice_number = getattr(invoice, "invoice_number", None) or "—"
 
-        rows.append({
+        ledger_rows.append({
             "payment": payment,
-            "date": getattr(payment, date_field, None),
+            "date": tx_date,
             "property_name": prop.name if prop else "—",
             "unit_number": unit.unit_number if unit else "—",
             "tenant_name": tenant_name,
+            "invoice_number": invoice_number,
             "reference": ref_code,
             "method": method_display,
             "amount": amount,
+            "running_balance": running_collected,
             "status_display": payment.get_status_display() if hasattr(payment, "get_status_display") else raw_status.title(),
             "status_badge": status_badge,
         })
+
+    # Display newest first while preserving chronological running balances
+    rows = list(reversed(ledger_rows))
+
+    if export_format == "csv":
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="payment_statement.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Date", "Property", "Unit", "Tenant", "Invoice #",
+            "Method", "Reference #", "Status", "Amount (KES)", "Running Settled Balance (KES)",
+        ])
+        for row in rows:
+            date_str = row["date"].strftime("%Y-%m-%d") if hasattr(row["date"], "strftime") else ""
+            writer.writerow([
+                date_str, row["property_name"], row["unit_number"], row["tenant_name"],
+                row["invoice_number"], row["method"], row["reference"], row["status_display"],
+                f"{row['amount']:.2f}", f"{row['running_balance']:.2f}",
+            ])
+        return response
+
+    period_start = date_from or (min(dates_seen).strftime("%d %b %Y") if dates_seen and hasattr(min(dates_seen), "strftime") else "Beginning")
+    period_end = date_to or (max(dates_seen).strftime("%d %b %Y") if dates_seen and hasattr(max(dates_seen), "strftime") else "Present")
 
     return render(
         request,
@@ -4182,10 +4256,12 @@ def report_payment_statement_view(request):
             "date_from": date_from,
             "date_to": date_to,
             "search_query": search_query,
+            "statement_period": f"{period_start} — {period_end}",
             "rows": rows,
             "payment_count": len(rows),
             "total_collected": total_collected,
             "total_pending": total_pending,
+            "total_failed": total_failed,
         },
     )
 
