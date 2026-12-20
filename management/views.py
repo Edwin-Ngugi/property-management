@@ -1703,6 +1703,17 @@ def generate_single_invoice_view(request):
     accessible_properties = get_accessible_properties(request)
     property_param = (request.GET.get("property") or request.POST.get("property") or "").strip()
 
+    raw_category = (
+        request.POST.get("invoice_category") or request.GET.get("category") or "RENT"
+    ).strip().upper()
+    initial_category = "UTILITY" if raw_category == "UTILITY" else "RENT"
+
+    initial_charge_type = (
+        request.POST.get("charge_type")
+        or request.GET.get("charge_type")
+        or ("WATER" if initial_category == "UTILITY" else "RENT")
+    ).strip().upper()
+
     if request.method == "POST":
         form = SingleInvoiceForm(request.POST, user_properties=accessible_properties)
         if form.is_valid():
@@ -1724,7 +1735,12 @@ def generate_single_invoice_view(request):
     return render(
         request,
         "management/invoice_create_single.html",
-        {"form": form, "selected_property_id": property_param},
+        {
+            "form": form,
+            "selected_property_id": property_param,
+            "initial_category": initial_category,
+            "initial_charge_type": initial_charge_type,
+        },
     )
 
 
@@ -1732,6 +1748,18 @@ def generate_single_invoice_view(request):
 def generate_bulk_invoices_view(request):
     accessible_properties = get_accessible_properties(request)
     property_param = (request.GET.get("property") or request.POST.get("property") or "").strip()
+
+    raw_category = (
+        request.POST.get("invoice_category") or request.GET.get("category") or "RENT"
+    ).strip().upper()
+    initial_category = "UTILITY" if raw_category == "UTILITY" else "RENT"
+
+    initial_charge_type = (
+        request.POST.get("charge_type") or request.GET.get("charge_type") or "WATER"
+    ).strip().upper()
+    initial_flat_amount = (
+        request.POST.get("flat_amount") or request.GET.get("flat_amount") or ""
+    ).strip()
 
     if request.method == "POST":
         form = BulkInvoiceGenerationForm(request.POST, user_properties=accessible_properties)
@@ -1761,7 +1789,13 @@ def generate_bulk_invoices_view(request):
     return render(
         request,
         "management/invoice_create_bulk.html",
-        {"form": form, "selected_property_id": property_param},
+        {
+            "form": form,
+            "selected_property_id": property_param,
+            "initial_category": initial_category,
+            "initial_charge_type": initial_charge_type,
+            "initial_flat_amount": initial_flat_amount,
+        },
     )
 
 
