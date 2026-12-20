@@ -4252,6 +4252,9 @@ def generate_financial_pdf(request, property_id):
         messages.error(request, f"Failed to generate the PDF report: {str(e)}")
         return redirect("property-analysis-detail", property_id=property_id)
 
+from django.db.models.functions import Coalesce, Greatest
+
+
 @management_access_required
 def management_utilities_view(request):
     """
@@ -4323,18 +4326,20 @@ def management_utilities_view(request):
         )
 
     # Summary KPIs
+    decimal_field = DecimalField(max_digits=12, decimal_places=2)
+    zero = Value(Decimal("0.00"))
+
     balance_expr = ExpressionWrapper(
-        F("amount_due") - Coalesce(F("amount_paid"), Value(Decimal("0.00")), output_field=DecimalField()),
-        output_field=DecimalField(),
+        F("amount_due") - Coalesce(F("amount_paid"), zero, output_field=decimal_field),
+        output_field=decimal_field,
     )
 
-    # Compute meter consumption from previous_reading and current_reading instead of
-    # non-existent units_consumed field; clamp negative differences to 0.00.
-    meter_delta_expr = ExpressionWrapper(
-        Coalesce(F("current_reading"), Value(Decimal("0.00")), output_field=DecimalField())
-        - Coalesce(F("previous_reading"), Value(Decimal("0.00")), output_field=DecimalField()),
-        output_field=DecimalField(),
+    raw_delta_expr = ExpressionWrapper(
+        Coalesce(F("current_reading"), zero, output_field=decimal_field)
+        - Coalesce(F("previous_reading"), zero, output_field=decimal_field),
+        output_field=decimal_field,
     )
+
     units_consumed_expr = Coalesce(
         Sum(
             Case(
@@ -4342,23 +4347,19 @@ def management_utilities_view(request):
                     charge_type=RentInvoice.ChargeType.WATER,
                     current_reading__isnull=False,
                     previous_reading__isnull=False,
-                    then=Case(
-                        When(meter_delta_expr__gt=Decimal("0.00"), then=meter_delta_expr),
-                        default=Value(Decimal("0.00")),
-                        output_field=DecimalField(),
-                    ),
+                    then=Greatest(raw_delta_expr, zero, output_field=decimal_field),
                 ),
-                default=Value(Decimal("0.00")),
-                output_field=DecimalField(),
+                default=zero,
+                output_field=decimal_field,
             )
         ),
-        Value(Decimal("0.00")),
-        output_field=DecimalField(),
+        zero,
+        output_field=decimal_field,
     )
 
     totals = invoices_qs.aggregate(
-        total_billed=Coalesce(Sum("amount_due"), Value(Decimal("0.00")), output_field=DecimalField()),
-        total_collected=Coalesce(Sum("amount_paid"), Value(Decimal("0.00")), output_field=DecimalField()),
+        total_billed=Coalesce(Sum("amount_due"), zero, output_field=decimal_field),
+        total_collected=Coalesce(Sum("amount_paid"), zero, output_field=decimal_field),
         total_units_consumed=units_consumed_expr,
     )
     total_outstanding = (
