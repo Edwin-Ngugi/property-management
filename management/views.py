@@ -884,6 +884,85 @@ def management_payments(request):
         },
     )
 
+@management_access_required
+def management_leases(request):
+    properties = get_accessible_properties(request)
+    leases = (
+        Lease.objects.filter(unit__property__in=properties)
+        .select_related(
+            "tenant",
+            "tenant__user",
+            "unit",
+            "unit__property",
+        )
+        .order_by("-start_date", "-id")
+    )
+
+    property_filter = (request.GET.get("property", "") or "").strip()
+    selected_property = None
+    if property_filter.isdigit():
+        selected_property = properties.filter(pk=int(property_filter)).first()
+        if selected_property:
+            leases = leases.filter(unit__property=selected_property)
+
+    status_filter = (request.GET.get("status", "ALL") or "ALL").strip().upper()
+    valid_statuses = {choice[0] for choice in Lease.Status.choices} if hasattr(Lease, "Status") else set()
+    if status_filter != "ALL" and (not valid_statuses or status_filter in valid_statuses):
+        leases = leases.filter(status=status_filter)
+
+    search_query = (request.GET.get("search", "") or "").strip()
+    if search_query:
+        leases = leases.filter(
+            Q(unit__unit_number__icontains=search_query)
+            | Q(unit__property__name__icontains=search_query)
+            | Q(tenant__user__first_name__icontains=search_query)
+            | Q(tenant__user__last_name__icontains=search_query)
+            | Q(tenant__user__username__icontains=search_query)
+            | Q(tenant__user__email__icontains=search_query)
+        )
+
+    return render(
+        request,
+        "management/lease_list.html",
+        {
+            "leases": leases,
+            "properties": properties,
+            "selected_property": selected_property,
+            "selected_property_id": str(selected_property.id) if selected_property else "",
+            "selected_status": status_filter,
+            "search_query": search_query,
+            "active_nav": "leases",
+        },
+    )
+
+
+@management_access_required
+def management_lease_detail(request, lease_id):
+    properties = get_accessible_properties(request)
+    lease = get_object_or_404(
+        Lease.objects.select_related(
+            "tenant",
+            "tenant__user",
+            "unit",
+            "unit__property",
+            "unit__property__company",
+        ).prefetch_related("invoices"),
+        pk=lease_id,
+        unit__property__in=properties,
+    )
+
+    invoices = lease.invoices.order_by("-created_at")
+
+    return render(
+        request,
+        "management/lease_detail.html",
+        {
+            "lease": lease,
+            "invoices": invoices,
+            "active_nav": "leases",
+        },
+    )    
+
 
 # =========================================================
 # WATER READINGS & MAINTENANCE

@@ -1,0 +1,124 @@
+{% extends "management/base.html" %}
+{% load humanize %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+    <div>
+      <h4 class="mb-0">Leases</h4>
+      <small class="text-muted">Active and historical tenant agreements across accessible properties</small>
+    </div>
+    <a href="{% url 'management-leases' %}" class="btn btn-outline-primary btn-sm">
+      Refresh Leases
+    </a>
+  </div>
+
+  <!-- Filter Bar -->
+  <form method="get" class="card border-0 shadow-sm mb-3">
+    <div class="card-body row g-2 align-items-end">
+      <div class="col-md-3">
+        <label for="filterProperty" class="form-label small mb-1">Property</label>
+        <select name="property" id="filterProperty" class="form-select form-select-sm">
+          <option value="">All Properties</option>
+          {% for prop in properties %}
+            <option value="{{ prop.id }}" {% if selected_property_id == prop.id|stringformat:"s" %}selected{% endif %}>
+              {{ prop.name }}
+            </option>
+          {% empty %}
+            <option value="" disabled>No properties</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="col-md-2">
+        <label for="filterStatus" class="form-label small mb-1">Status</label>
+        <select name="status" id="filterStatus" class="form-select form-select-sm">
+          <option value="ALL" {% if selected_status == "ALL" %}selected{% endif %}>All</option>
+          <option value="ACTIVE" {% if selected_status == "ACTIVE" %}selected{% endif %}>Active</option>
+          <option value="EXPIRED" {% if selected_status == "EXPIRED" %}selected{% endif %}>Expired</option>
+          <option value="TERMINATED" {% if selected_status == "TERMINATED" %}selected{% endif %}>Terminated</option>
+        </select>
+      </div>
+
+      <div class="col-md-5">
+        <label for="filterSearch" class="form-label small mb-1">Search</label>
+        <input
+          type="text"
+          name="search"
+          id="filterSearch"
+          value="{{ search_query }}"
+          class="form-control form-control-sm"
+          placeholder="Tenant name, email, property, or unit"
+        >
+      </div>
+
+      <div class="col-md-2 d-flex gap-1">
+        <button type="submit" class="btn btn-primary btn-sm w-100">Filter</button>
+        <a href="{% url 'management-leases' %}" class="btn btn-outline-secondary btn-sm">Reset</a>
+      </div>
+    </div>
+  </form>
+
+  <!-- Leases Table -->
+  <div class="card border-0 shadow-sm">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>Tenant</th>
+            <th>Property / Unit</th>
+            <th>Period</th>
+            <th class="text-end">Monthly Rent (KES)</th>
+            <th>Status</th>
+            <th class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for lease in leases %}
+          <tr>
+            <td>
+              <div class="fw-semibold">
+                {{ lease.tenant.user.get_full_name|default:lease.tenant.user.username|default:lease.tenant }}
+              </div>
+              {% if lease.tenant.user.email %}
+                <div class="small text-muted">{{ lease.tenant.user.email }}</div>
+              {% endif %}
+            </td>
+            <td>
+              {{ lease.unit.property.name }}
+              <div class="small text-muted">Unit {{ lease.unit.unit_number }}</div>
+            </td>
+            <td class="small text-nowrap">
+              {{ lease.start_date|date:"Y-m-d"|default:"—" }}
+              &rarr;
+              {{ lease.end_date|date:"Y-m-d"|default:"Open-ended" }}
+            </td>
+            <td class="text-end fw-semibold text-nowrap">
+              {{ lease.monthly_rent|default:lease.rent_amount|default:0|floatformat:2|intcomma }}
+            </td>
+            <td>
+              {% if lease.status == "ACTIVE" %}
+                <span class="badge bg-success">Active</span>
+              {% elif lease.status == "EXPIRED" %}
+                <span class="badge bg-secondary">Expired</span>
+              {% else %}
+                <span class="badge bg-danger">{{ lease.get_status_display|default:lease.status }}</span>
+              {% endif %}
+            </td>
+            <td class="text-end text-nowrap">
+              <a href="{% url 'management-lease-detail' lease.id %}" class="btn btn-sm btn-outline-primary">
+                Lease
+              </a>
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="6" class="text-center text-muted py-4">No leases found matching your filters.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

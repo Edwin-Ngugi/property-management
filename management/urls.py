@@ -40,6 +40,8 @@ from .views import (
     management_utilities_view,
     payments_list_view,
     reconcile_equity_log_view,
+    management_leases,
+    management_lease_detail,
 )
 
 from .reminders import send_arrears_reminder_view
@@ -158,6 +160,8 @@ urlpatterns = [
     ),
 
     path("reports/kra-mri/", kra_mri_report_view, name="management-kra-mri-report"),
+    path("leases/", management_leases, name="management-leases"),
+    path("leases/<int:lease_id>/", management_lease_detail, name="management-lease-detail"),
 
     # =====================================================
     # REPORTS
