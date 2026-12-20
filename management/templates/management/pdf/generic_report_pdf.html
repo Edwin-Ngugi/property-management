@@ -1,15 +1,53 @@
 {% extends "management/pdf/report_base.html" %}
 
 {% block pdf_content %}
+  <style>
+    table {
+      table-layout: fixed;
+      width: 100%;
+    }
+    th, td {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      vertical-align: top;
+    }
+    .context-strip {
+      font-size: 8.5pt;
+      color: #334155;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 5px;
+      padding: 6px 10px;
+      margin-bottom: 12px;
+    }
+  </style>
+
   <div class="header">
     <div>
       <h1 class="title">{{ title }}</h1>
-      {% if subtitle %}<div style="font-size:8.5pt;color:#64748b;margin-top:2px;">{{ subtitle }}</div>{% endif %}
+      {% if subtitle %}
+        <div style="font-size:8.5pt; color:#64748b; margin-top:3px;">{{ subtitle }}</div>
+      {% endif %}
     </div>
     <div class="meta">
-      <div>Generated: {{ generated_at|date:"d M Y H:i" }}</div>
+      <div>Generated: <strong>{{ generated_at|date:"d M Y H:i" }}</strong></div>
+      {% if statement_period %}
+        <div>Period: <strong>{{ statement_period }}</strong></div>
+      {% elif start_date or end_date %}
+        <div>Period: <strong>{{ start_date|default:"Start" }}</strong> to <strong>{{ end_date|default:"Present" }}</strong></div>
+      {% endif %}
     </div>
   </div>
+
+  {% if tenant_name or property_name or unit_number %}
+    <div class="context-strip">
+      {% if tenant_name %}<strong>Tenant:</strong> {{ tenant_name }}{% endif %}
+      {% if tenant_name and property_name or tenant_name and unit_number %} &nbsp;&bull;&nbsp; {% endif %}
+      {% if property_name %}<strong>Property:</strong> {{ property_name }}{% endif %}
+      {% if property_name and unit_number %} &nbsp;&bull;&nbsp; {% endif %}
+      {% if unit_number %}<strong>Unit:</strong> {{ unit_number }}{% endif %}
+    </div>
+  {% endif %}
 
   {% if kpis %}
   <div class="kpis">
@@ -26,16 +64,24 @@
   <table>
     <thead>
       <tr>
-        {% for h in headers %}<th>{{ h }}</th>{% endfor %}
+        {% for h in headers %}
+          <th{% if "Debit" in h or "Credit" in h or "Balance" in h or "Amount" in h or "Running" in h or "Total" in h or "Held" in h or "Deducted" in h or "Expenses" in h or "Income" in h or "Billed" in h or "Collected" in h or "Due" in h or "Paid" in h %} class="num"{% endif %}>{{ h }}</th>
+        {% endfor %}
       </tr>
     </thead>
     <tbody>
       {% for row in rows %}
         <tr>
-          {% for cell in row %}<td>{{ cell }}</td>{% endfor %}
+          {% for cell in row %}
+            <td{% if forloop.counter0 >= 4 and headers|length >= 7 %} class="num"{% endif %}>{{ cell }}</td>
+          {% endfor %}
         </tr>
       {% endfor %}
     </tbody>
   </table>
+  {% else %}
+    <p style="text-align:center; color:#64748b; padding:18px 0;">
+      No records match the current filter.
+    </p>
   {% endif %}
 {% endblock %}
