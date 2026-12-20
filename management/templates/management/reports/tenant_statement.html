@@ -8,22 +8,29 @@
 
 <div class="container-fluid py-4">
     <!-- Header -->
-    <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2 no-print">
+    <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
         <div>
             <h2 class="h3 fw-bold text-dark mb-1">Tenant Account Statement</h2>
             <p class="text-muted mb-0">Defaults from the tenant's registration date up to today, with optional custom date filtering.</p>
         </div>
         {% if selected_tenant %}
-        <div class="d-flex gap-2">
-            <button type="button" onclick="window.print()" class="btn btn-primary d-inline-flex align-items-center gap-2">
-                <i class="bi bi-printer"></i> Print / Save PDF
-            </button>
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="?{{ request.GET.urlencode }}{% if request.GET.urlencode %}&{% endif %}format=pdf"
+               target="_blank"
+               rel="noopener"
+               class="btn btn-primary d-inline-flex align-items-center gap-2">
+                <i class="bi bi-file-earmark-pdf"></i> Export PDF
+            </a>
+            <a href="?{{ request.GET.urlencode }}{% if request.GET.urlencode %}&{% endif %}format=pdf&download=1"
+               class="btn btn-outline-secondary d-inline-flex align-items-center gap-2">
+                <i class="bi bi-download"></i> Download PDF
+            </a>
         </div>
         {% endif %}
     </div>
 
     <!-- Filter Form -->
-    <div class="card border-0 shadow-sm mb-4 no-print">
+    <div class="card border-0 shadow-sm mb-4">
         <div class="card-body">
             <form method="get" id="tenantStatementFilterForm" class="row g-3 align-items-end">
                 <div class="col-md-3">
@@ -68,7 +75,7 @@
     </div>
 
     {% if selected_tenant %}
-    <!-- Printable Statement Sheet -->
+    <!-- Statement Sheet -->
     <div class="card border-0 shadow-sm">
         <div class="card-body p-4">
             <!-- Statement Banner -->

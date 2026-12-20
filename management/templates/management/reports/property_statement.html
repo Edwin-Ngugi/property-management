@@ -15,9 +15,11 @@
         </div>
         {% if selected_property %}
         <div class="d-flex gap-2">
-            <button type="button" onclick="window.print()" class="btn btn-primary d-inline-flex align-items-center gap-2">
-                <i class="bi bi-printer"></i> Print / Save PDF
-            </button>
+            <a href="?{{ request.GET.urlencode }}{% if request.GET %}&{% endif %}format=pdf"
+               target="_blank"
+               class="btn btn-outline-primary">
+              Export PDF
+            </a>
         </div>
         {% endif %}
     </div>

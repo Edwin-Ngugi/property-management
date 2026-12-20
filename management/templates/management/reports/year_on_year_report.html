@@ -12,20 +12,12 @@
         height: 260px;
         width: 100%;
     }
-    @media print {
-        .yoy-chart-box {
-            height: 200px;
-        }
-        .no-print {
-            display: none !important;
-        }
-    }
 </style>
 
 <div class="container-fluid py-4">
     <!-- Feedback Alerts -->
     {% if messages %}
-    <div class="mb-3 no-print">
+    <div class="mb-3">
         {% for message in messages %}
             <div class="alert alert-{% if message.tags == 'error' %}danger{% elif message.tags == 'debug' %}secondary{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show py-2 px-3 small" role="alert">
                 {{ message }}
@@ -36,7 +28,7 @@
     {% endif %}
 
     <!-- Header -->
-    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2 no-print">
+    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
         <div>
             <h2 class="h3 fw-bold text-dark mb-1">Year on Year Report</h2>
             <p class="text-muted mb-0">Benchmark annual revenue growth, operating cost discipline, net income trajectory, and multi-year seasonality.</p>
@@ -45,14 +37,21 @@
             <a href="{% url 'report-month-on-month' %}{% if selected_property_id %}?property={{ selected_property_id }}{% endif %}" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1">
                 <i class="bi bi-calendar3"></i> Month on Month
             </a>
-            <button type="button" onclick="window.print()" class="btn btn-primary btn-sm d-inline-flex align-items-center gap-2">
-                <i class="bi bi-printer"></i> Print / Save PDF
-            </button>
+            <a href="?{{ request.GET.urlencode }}{% if request.GET.urlencode %}&{% endif %}format=pdf"
+               target="_blank"
+               rel="noopener"
+               class="btn btn-primary btn-sm d-inline-flex align-items-center gap-2">
+                <i class="bi bi-file-earmark-pdf"></i> Export PDF
+            </a>
+            <a href="?{{ request.GET.urlencode }}{% if request.GET.urlencode %}&{% endif %}format=pdf&download=1"
+               class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-2">
+                <i class="bi bi-download"></i> Download PDF
+            </a>
         </div>
     </div>
 
     <!-- Filter & Comparison Mode Bar -->
-    <div class="card border-0 shadow-sm mb-4 no-print">
+    <div class="card border-0 shadow-sm mb-4">
         <div class="card-body">
             <form method="get" id="yoyFilterForm" class="row g-3 align-items-end">
                 <div class="col-md-5">
@@ -83,7 +82,7 @@
         </div>
     </div>
 
-    <!-- Printable Report Body -->
+    <!-- Report Body -->
     <div class="card border-0 shadow-sm">
         <div class="card-body p-4">
             <!-- Report Title Banner -->

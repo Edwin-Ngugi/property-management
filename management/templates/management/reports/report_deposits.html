@@ -226,9 +226,11 @@
             <h1 class="report-title">Tenant Deposits Report</h1>
             <p class="report-subtitle">Track security &amp; utility deposits held, damage deductions, and refundable/net balances.</p>
         </div>
-        <div class="no-print" style="display:flex; gap:8px;">
-            <button type="button" onclick="window.print()" class="btn-secondary-outline">Print Report</button>
-        </div>
+        <a href="?{{ request.GET.urlencode }}{% if request.GET %}&{% endif %}format=pdf"
+           target="_blank"
+           class="btn btn-outline-primary">
+          Export PDF
+        </a>
     </div>
 
     <div class="summary-grid">

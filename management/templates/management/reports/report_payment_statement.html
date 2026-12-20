@@ -75,10 +75,6 @@
     @media (max-width: 1100px) {
         .summary-grid, .filter-form { grid-template-columns: 1fr; }
     }
-    @media print {
-        .no-print { display: none !important; }
-        .panel-card, .summary-card { box-shadow: none; }
-    }
 </style>
 {% endblock %}
 
@@ -89,11 +85,20 @@
             <h1 class="report-title">Payment Statement</h1>
             <p class="report-subtitle">Audit ledger of settled tenant payments with chronological running balances.</p>
         </div>
-        <div class="no-print" style="display:flex; gap:8px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <a href="?{{ request.GET.urlencode }}{% if request.GET.urlencode %}&{% endif %}export=csv" class="btn-secondary-outline">
                 Export CSV
             </a>
-            <button type="button" onclick="window.print()" class="btn-secondary-outline">Print Report</button>
+            <a href="?{{ request.GET.urlencode }}{% if request.GET.urlencode %}&{% endif %}format=pdf"
+               target="_blank"
+               rel="noopener"
+               class="btn-action">
+                Export PDF
+            </a>
+            <a href="?{{ request.GET.urlencode }}{% if request.GET.urlencode %}&{% endif %}format=pdf&download=1"
+               class="btn-secondary-outline">
+                Download PDF
+            </a>
         </div>
     </div>
 
@@ -122,7 +127,7 @@
         </div>
     </div>
 
-    <div class="panel-card no-print">
+    <div class="panel-card">
         <form method="get" id="paymentStatementFilterForm" class="filter-form">
             <div class="filter-field">
                 <label for="filterProperty">Property</label>
