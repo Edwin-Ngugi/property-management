@@ -14,9 +14,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.contrib.auth.views import LoginView
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
-from collections import Counter
-from django.core.paginator import Paginator
-from .reminders import send_arrears_reminder_view
+
 
 # Relative import matching properties.models.py
 from properties.models import (
