@@ -56,6 +56,7 @@ from reportlab.platypus import (
 )
 
 from properties.models import (
+    EquityTransactionLog,
     Expense,
     Lease,
     Payment,
@@ -66,8 +67,10 @@ from properties.models import (
     Unit,
     UnitType,
     VacationRequest,
+    issue_receipt_for_paid_invoice,
     sync_property_mri_obligation,
 )
+from properties.receipt_notifications import notify_tenant_payment_and_receipt
 from properties.services import generate_monthly_invoices
 from tenants.models import MaintenanceRequest
 from .access import (
@@ -1591,6 +1594,7 @@ def property_financial_analysis_view(request, property_id):
 
 
 @management_access_required
+@require_POST
 def send_tenant_receipt_view(request, payment_id):
     accessible_properties = get_accessible_properties(request)
     payment = get_object_or_404(
@@ -1598,8 +1602,10 @@ def send_tenant_receipt_view(request, payment_id):
             "invoice",
             "invoice__lease",
             "invoice__lease__tenant",
+            "invoice__lease__tenant__user",
             "invoice__lease__unit",
             "invoice__lease__unit__property",
+            "receipt",
         ),
         pk=payment_id,
         invoice__lease__unit__property__in=accessible_properties,
@@ -1607,58 +1613,44 @@ def send_tenant_receipt_view(request, payment_id):
 
     tenant = payment.invoice.lease.tenant
     unit = payment.invoice.lease.unit
-    property_obj = unit.property
+    tenant_email = (getattr(tenant.user, "email", "") or "").strip()
 
-    tenant_email = getattr(tenant, "email", None)
     if not tenant_email:
+        tenant_name = tenant.user.get_full_name() or tenant.user.username
         messages.error(
             request,
-            f"Unable to send receipt: Tenant '{tenant.get_full_name() if hasattr(tenant, 'get_full_name') else tenant}' does not have an email address configured.",
+            f"Unable to send receipt: {tenant_name} does not have an email address configured.",
+        )
+        return redirect("management-payment-detail", payment_id=payment.id)
+
+    receipt = getattr(payment, "receipt", None) or issue_receipt_for_paid_invoice(
+        payment, payment.invoice
+    )
+    if not receipt:
+        messages.error(
+            request,
+            "Receipt can only be sent after the invoice is marked PAID.",
         )
         return redirect("management-payment-detail", payment_id=payment.id)
 
     try:
-        context = {
-            "payment": payment,
-            "invoice": payment.invoice,
-            "lease": payment.invoice.lease,
-            "tenant": tenant,
-            "unit": unit,
-            "property": property_obj,
-            "company_name": getattr(settings, "COMPANY_NAME", "Property Management"),
-            "sent_at": timezone.now(),
-        }
-        email_body = render_to_string("management/emails/tenant_receipt_email.html", context)
-        subject = (
-            f"Payment Receipt #{getattr(payment, 'receipt_number', payment.id)} "
-            f"- {property_obj.name} (Unit {unit.unit_number})"
+        sent = notify_tenant_payment_and_receipt(
+            payment=payment,
+            receipt=receipt,
+            raise_on_error=True,
         )
-        sender_email = getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@propertymanager.com")
-
-        email = EmailMessage(
-            subject=subject,
-            body=email_body,
-            from_email=sender_email,
-            to=[tenant_email],
-        )
-        email.content_subtype = "html"
-
-        if WEASYPRINT_AVAILABLE:
-            pdf_html = render_to_string("management/pdf/tenant_receipt_pdf.html", context)
-            pdf_file = HTML(string=pdf_html).write_pdf()
-            email.attach(
-                filename=f"Receipt_{payment.id}_{unit.unit_number}.pdf",
-                content=pdf_file,
-                mimetype="application/pdf",
+        if sent:
+            messages.success(
+                request,
+                f"Receipt {receipt.receipt_number} sent to {tenant_email} for Unit {unit.unit_number}.",
             )
-
-        email.send(fail_silently=False)
-        messages.success(
-            request,
-            f"Receipt successfully sent to {tenant_email} for Unit {unit.unit_number}.",
-        )
-    except Exception as e:
-        messages.error(request, f"An error occurred while dispatching the receipt: {str(e)}")
+        else:
+            messages.warning(
+                request,
+                f"Receipt {receipt.receipt_number} was not sent (missing email or receipt).",
+            )
+    except Exception as exc:
+        messages.error(request, f"An error occurred while dispatching the receipt: {exc}")
 
     return redirect("management-payment-detail", payment_id=payment.id)
 
@@ -4575,4 +4567,194 @@ def invoice_list_view(request):
             "today": today,
             "active_nav": "invoices",
         },
-    )    
+    )
+
+@management_access_required
+def payments_list_view(request):
+    accessible_properties = get_accessible_properties(request).order_by("name")
+
+    property_id = (request.GET.get("property") or "").strip()
+    method = (request.GET.get("method") or "ALL").strip().upper()
+    status_filter = (request.GET.get("status") or "ALL").strip().upper()
+    search = (request.GET.get("search") or "").strip()
+
+    payments_qs = (
+        Payment.objects.filter(invoice__lease__unit__property__in=accessible_properties)
+        .select_related(
+            "invoice",
+            "invoice__lease__unit__property",
+            "tenant__user",
+        )
+        .order_by("-payment_date", "-id")
+    )
+
+    if property_id.isdigit():
+        payments_qs = payments_qs.filter(invoice__lease__unit__property_id=int(property_id))
+    if method in {
+        Payment.Method.EQUITY,
+        Payment.Method.BANK,
+        Payment.Method.CASH,
+        Payment.Method.OTHER,
+    }:
+        payments_qs = payments_qs.filter(method=method)
+    if status_filter in {
+        Payment.Status.COMPLETED,
+        Payment.Status.PENDING,
+        Payment.Status.FAILED,
+        Payment.Status.REVERSED,
+    }:
+        payments_qs = payments_qs.filter(status=status_filter)
+    if search:
+        payments_qs = payments_qs.filter(
+            Q(transaction_reference__icontains=search)
+            | Q(invoice__invoice_number__icontains=search)
+            | Q(invoice__lease__unit__unit_number__icontains=search)
+            | Q(phone_number__icontains=search)
+            | Q(notes__icontains=search)
+        )
+
+    totals = payments_qs.aggregate(
+        total_completed=Coalesce(
+            Sum("amount", filter=Q(status=Payment.Status.COMPLETED)),
+            Decimal("0.00"),
+        ),
+        total_equity=Coalesce(
+            Sum(
+                "amount",
+                filter=Q(method=Payment.Method.EQUITY, status=Payment.Status.COMPLETED),
+            ),
+            Decimal("0.00"),
+        ),
+    )
+
+    # Unmatched Equity callbacks (filter by account_number of accessible properties)
+    account_numbers = list(
+        accessible_properties.exclude(equity_configuration__isnull=True)
+        .values_list("equity_configuration__account_number", flat=True)
+    )
+    unmatched_qs = EquityTransactionLog.objects.filter(
+        status=EquityTransactionLog.Status.UNMATCHED
+    ).order_by("-processed_at", "-id")
+
+    if not (getattr(request.user, "role", None) == "ADMIN" or request.user.is_superuser):
+        if account_numbers:
+            unmatched_qs = unmatched_qs.filter(account_number__in=account_numbers)
+        else:
+            unmatched_qs = unmatched_qs.none()
+
+    unmatched_total = unmatched_qs.aggregate(
+        total=Coalesce(Sum("amount"), Decimal("0.00"))
+    )["total"]
+
+    open_invoices = (
+        RentInvoice.objects.filter(lease__unit__property__in=accessible_properties)
+        .exclude(status=RentInvoice.Status.PAID)
+        .select_related("lease__unit__property", "lease__tenant__user")
+        .order_by("lease__unit__property__name", "lease__unit__unit_number", "due_date")
+    )
+
+    paginator = Paginator(payments_qs, 25)
+    page_obj = paginator.get_page(request.GET.get("page"))
+
+    return render(
+        request,
+        "management/payments_list.html",
+        {
+            "payments": page_obj.object_list,
+            "page_obj": page_obj,
+            "unmatched_logs": unmatched_qs[:50],
+            "unmatched_count": unmatched_qs.count(),
+            "unmatched_total": unmatched_total,
+            "open_invoices": open_invoices,
+            "properties": accessible_properties,
+            "selected_property_id": property_id,
+            "selected_method": method,
+            "selected_status": status_filter,
+            "search_query": search,
+            "total_completed": totals["total_completed"],
+            "total_equity": totals["total_equity"],
+            "active_nav": "payments",
+        },
+    )
+
+
+@management_access_required
+@require_POST
+def reconcile_equity_log_view(request, log_id):
+    accessible_properties = get_accessible_properties(request)
+    invoice_id = (request.POST.get("invoice_id") or "").strip()
+
+    if not invoice_id.isdigit():
+        messages.error(request, "Please select a valid invoice to allocate this payment.")
+        return redirect("management-payments-list")
+
+    try:
+        with transaction.atomic():
+            log_entry = get_object_or_404(
+                EquityTransactionLog.objects.select_for_update(),
+                pk=log_id,
+                status=EquityTransactionLog.Status.UNMATCHED,
+            )
+            invoice = get_object_or_404(
+                RentInvoice.objects.select_for_update().select_related(
+                    "lease__tenant__user",
+                    "lease__unit__property__company",
+                ),
+                pk=int(invoice_id),
+                lease__unit__property__in=accessible_properties,
+            )
+
+            payment, created = Payment.objects.get_or_create(
+                transaction_reference=log_entry.bank_reference,
+                defaults={
+                    "invoice": invoice,
+                    "tenant": invoice.lease.tenant,
+                    "amount": log_entry.amount,
+                    "method": Payment.Method.EQUITY,
+                    "status": Payment.Status.COMPLETED,
+                    "equity_account_number": log_entry.account_number,
+                    "phone_number": log_entry.payer_phone,
+                    "payment_date": timezone.now(),
+                    "notes": f"Manually reconciled from Equity log ({log_entry.bill_reference or log_entry.bank_reference})",
+                },
+            )
+            if not created and payment.status != Payment.Status.COMPLETED:
+                payment.invoice = invoice
+                payment.tenant = invoice.lease.tenant
+                payment.amount = log_entry.amount
+                payment.method = Payment.Method.EQUITY
+                payment.status = Payment.Status.COMPLETED
+                payment.equity_account_number = log_entry.account_number
+                payment.phone_number = log_entry.payer_phone
+                payment.payment_date = payment.payment_date or timezone.now()
+                payment.save()
+
+            # Payment.save() already updates invoice.amount_paid, invoice.status, and MRI tax
+            invoice.refresh_from_db()
+            receipt = issue_receipt_for_paid_invoice(payment, invoice)
+
+            log_entry.invoice = invoice
+            log_entry.payment = payment
+            log_entry.status = EquityTransactionLog.Status.RECONCILED
+            log_entry.notes = (
+                f"Manually matched to {invoice.invoice_number}"
+                + (f" (Receipt {receipt.receipt_number})" if receipt else "")
+            )
+            log_entry.processed_at = timezone.now()
+            log_entry.save(update_fields=["invoice", "payment", "status", "notes", "processed_at"])
+
+            transaction.on_commit(
+                lambda p=payment, i=invoice, r=receipt: notify_tenant_payment_and_receipt(p, i, receipt=r)
+            )
+    except ValidationError as exc:
+        error_msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+        messages.error(request, f"Could not allocate payment: {error_msg}")
+        return redirect("management-payments-list")
+
+    messages.success(
+        request,
+        f"Payment {log_entry.bank_reference} (KES {log_entry.amount}) allocated to {invoice.invoice_number}.",
+    )
+    return redirect("management-payments-list")
+
+

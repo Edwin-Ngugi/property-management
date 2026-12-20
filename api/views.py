@@ -8,7 +8,7 @@ import traceback
 from django.conf import settings
 from django.contrib.auth import authenticate
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.authentication import TokenAuthentication
@@ -148,9 +148,24 @@ def _extract_equity_callback_fields(data: dict) -> dict:
     }
 
 
+def _parse_account_unit_reference(bill_reference: str, fallback_account: str = ""):
+    raw = (bill_reference or "").strip().upper()
+    account_ref = (fallback_account or "").strip()
+    unit_token = ""
+
+    # Matches patterns like "123456#A4", "123456#UNIT-A4", "123456/A4", "123456:A4"
+    match = re.search(r"([A-Z0-9_-]{3,})\s*[#:/]\s*([A-Z0-9_-]+)", raw)
+    if match:
+        account_ref = match.group(1)
+        unit_token = match.group(2).removeprefix("UNIT-").strip()
+
+    return account_ref, unit_token
+
+
 def _find_matching_invoice(bill_reference: str, payer_phone: str, account_number: str):
     ref_upper = (bill_reference or "").strip().upper()
 
+    # 1. Exact invoice number (e.g., INV-000042)
     if ref_upper:
         inv_match = re.search(r"\b(INV-\d+)\b", ref_upper)
         if inv_match:
@@ -166,45 +181,60 @@ def _find_matching_invoice(bill_reference: str, payer_phone: str, account_number
             if invoice:
                 return invoice
 
+    # 2. Deterministic account#unit matching (e.g., 123456#A4, 123456#UNIT-A4)
+    parsed_account, unit_token = _parse_account_unit_reference(
+        bill_reference=bill_reference,
+        fallback_account=account_number,
+    )
+    if unit_token:
         leases_qs = Lease.objects.select_related(
             "tenant__user",
             "unit__property",
         ).filter(status=Lease.Status.ACTIVE)
 
-        if account_number:
+        if parsed_account:
             scoped = leases_qs.filter(
-                unit__property__equity_configuration__account_number=account_number
+                unit__property__equity_configuration__account_number__iexact=parsed_account
             )
-            if scoped.exists():
-                leases_qs = scoped
+            if not scoped.exists():
+                return None
+            leases_qs = scoped
 
-        for lease in leases_qs:
-            unit_num = (lease.unit.unit_number or "").strip().upper()
-            if unit_num and re.search(rf"(?<![A-Z0-9]){re.escape(unit_num)}(?![A-Z0-9])", ref_upper):
-                open_inv = (
-                    RentInvoice.objects.filter(lease=lease)
-                    .exclude(status=RentInvoice.Status.PAID)
-                    .order_by("due_date", "id")
-                    .first()
-                )
-                if open_inv:
-                    return open_inv
-                latest_inv = RentInvoice.objects.filter(lease=lease).order_by("-due_date", "-id").first()
-                if latest_inv:
-                    return latest_inv
-
-    if payer_phone:
-        tenant = Tenant.objects.filter(phone__icontains=payer_phone[-9:]).first()
-        if tenant:
+        candidates = list(
+            leases_qs.filter(
+                Q(unit__unit_number__iexact=unit_token)
+                | Q(unit__unit_number__iexact=f"UNIT-{unit_token}")
+            )
+        )
+        if len(candidates) == 1:
+            lease = candidates[0]
             open_inv = (
-                RentInvoice.objects.select_related("lease__tenant__user", "lease__unit__property")
-                .filter(lease__tenant=tenant, lease__status=Lease.Status.ACTIVE)
+                RentInvoice.objects.filter(lease=lease)
                 .exclude(status=RentInvoice.Status.PAID)
                 .order_by("due_date", "id")
                 .first()
             )
-            if open_inv:
-                return open_inv
+            return open_inv
+        return None
+
+    # 3. Fallback: phone number scoped by account_number when provided
+    if payer_phone:
+        tenant_qs = Tenant.objects.filter(phone__icontains=payer_phone[-9:])
+        open_inv_qs = (
+            RentInvoice.objects.select_related("lease__tenant__user", "lease__unit__property")
+            .filter(lease__tenant__in=tenant_qs, lease__status=Lease.Status.ACTIVE)
+            .exclude(status=RentInvoice.Status.PAID)
+        )
+        if account_number:
+            scoped_inv = open_inv_qs.filter(
+                lease__unit__property__equity_configuration__account_number__iexact=account_number
+            )
+            if scoped_inv.exists():
+                open_inv_qs = scoped_inv
+
+        candidates = list(open_inv_qs.order_by("due_date", "id")[:2])
+        if len(candidates) == 1:
+            return candidates[0]
 
     return None
 
@@ -748,8 +778,8 @@ def equity_callback(request):
 
             if not created and log_entry.status == EquityTransactionLog.Status.RECONCILED:
                 existing_receipt = (
-                    log_entry.invoice.receipt
-                    if log_entry.invoice_id and hasattr(log_entry.invoice, "receipt")
+                    Receipt.objects.filter(invoice=log_entry.invoice).first()
+                    if log_entry.invoice_id
                     else None
                 )
                 return Response(
@@ -781,6 +811,8 @@ def equity_callback(request):
                     },
                     status=status.HTTP_200_OK,
                 )
+
+            invoice = RentInvoice.objects.select_for_update().get(pk=invoice.pk)
 
             payment = Payment.objects.filter(transaction_reference=bank_ref).first()
             if not payment:
@@ -1127,7 +1159,7 @@ class PaymentViewSet(
             )
 
         try:
-            amount = Decimal(payment.amount)
+            amount = Decimal(str(payment.amount))
         except (TypeError, ValueError):
             return Response(
                 {"error": "Invalid payment amount."},

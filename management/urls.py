@@ -38,6 +38,8 @@ from .views import (
     report_payment_statement_view,
     kra_mri_report_view,
     management_utilities_view,
+    payments_list_view,
+    reconcile_equity_log_view,
 )
 
 from .reminders import send_arrears_reminder_view
@@ -145,6 +147,13 @@ urlpatterns = [
         "report/pdf/<int:property_id>/",
         generate_financial_pdf,
         name="property-financial-report-pdf",
+    ),
+
+    path("payments/", payments_list_view, name="management-payments-list"),
+    path(
+        "payments/equity/<int:log_id>/reconcile/",
+        reconcile_equity_log_view,
+        name="management-reconcile-equity-log",
     ),
 
     path("reports/kra-mri/", kra_mri_report_view, name="management-kra-mri-report"),

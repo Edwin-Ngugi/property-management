@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Payment Receipt {{ receipt.receipt_number }}</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 20mm;
+    }
+    body {
+      font-family: Helvetica, Arial, sans-serif;
+      color: #1f2937;
+      font-size: 12px;
+      line-height: 1.5;
+      margin: 0;
+    }
+    .header {
+      border-bottom: 2px solid #0f766e;
+      padding-bottom: 14px;
+      margin-bottom: 22px;
+    }
+    .header-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .company-name {
+      font-size: 20px;
+      font-weight: bold;
+      color: #0f766e;
+      margin: 0 0 4px 0;
+    }
+    .muted {
+      color: #6b7280;
+      font-size: 11px;
+      margin: 0;
+    }
+    .receipt-badge {
+      text-align: right;
+      vertical-align: top;
+    }
+    .receipt-title {
+      font-size: 16px;
+      font-weight: bold;
+      letter-spacing: 0.5px;
+      margin: 0 0 4px 0;
+      color: #111827;
+    }
+    .status-pill {
+      display: inline-block;
+      background-color: #d1fae5;
+      color: #065f46;
+      font-weight: bold;
+      font-size: 10px;
+      padding: 3px 10px;
+      border-radius: 12px;
+      text-transform: uppercase;
+    }
+    .meta-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 22px;
+    }
+    .meta-table td {
+      width: 50%;
+      vertical-align: top;
+      padding: 8px 10px;
+      background: #f9fafb;
+      border: 1px solid #e5e7eb;
+    }
+    .section-label {
+      font-size: 10px;
+      font-weight: bold;
+      text-transform: uppercase;
+      color: #6b7280;
+      margin-bottom: 4px;
+    }
+    .details-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 22px;
+    }
+    .details-table th {
+      background-color: #0f766e;
+      color: #ffffff;
+      text-align: left;
+      padding: 9px 10px;
+      font-size: 11px;
+      text-transform: uppercase;
+    }
+    .details-table td {
+      padding: 9px 10px;
+      border-bottom: 1px solid #e5e7eb;
+    }
+    .text-right {
+      text-align: right;
+    }
+    .totals-table {
+      width: 45%;
+      margin-left: auto;
+      border-collapse: collapse;
+      margin-bottom: 28px;
+    }
+    .totals-table td {
+      padding: 6px 10px;
+      border-bottom: 1px solid #e5e7eb;
+    }
+    .totals-table tr.grand-total td {
+      font-size: 13px;
+      font-weight: bold;
+      background-color: #f0fdfa;
+      border-top: 2px solid #0f766e;
+      border-bottom: 2px solid #0f766e;
+      color: #0f766e;
+    }
+    .footer {
+      border-top: 1px solid #e5e7eb;
+      padding-top: 12px;
+      font-size: 10px;
+      color: #6b7280;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <table class="header-table">
+      <tr>
+        <td>
+          <p class="company-name">{{ company_name }}</p>
+          {% if company and company.address %}
+            <p class="muted">{{ company.address }}</p>
+          {% endif %}
+          {% if company and company.phone %}
+            <p class="muted">Tel: {{ company.phone }}{% if company.email %} &bull; {{ company.email }}{% endif %}</p>
+          {% elif company and company.email %}
+            <p class="muted">{{ company.email }}</p>
+          {% endif %}
+        </td>
+        <td class="receipt-badge">
+          <p class="receipt-title">PAYMENT RECEIPT</p>
+          <p class="muted" style="margin-bottom: 6px;"><strong>{{ receipt.receipt_number }}</strong></p>
+          <span class="status-pill">{{ invoice.get_status_display }}</span>
+        </td>
+      </tr>
+    </table>
+  </div>
+
+  <table class="meta-table">
+    <tr>
+      <td>
+        <div class="section-label">Received From</div>
+        <div><strong>{{ tenant_name }}</strong></div>
+        {% if tenant.phone %}<div>Phone: {{ tenant.phone }}</div>{% endif %}
+        {% if tenant.user.email %}<div>Email: {{ tenant.user.email }}</div>{% endif %}
+      </td>
+      <td>
+        <div class="section-label">Property &amp; Receipt Details</div>
+        <div><strong>{{ property.name }}</strong> &mdash; Unit {{ unit.unit_number }}</div>
+        <div>Issued: {{ receipt.issued_at|date:"d M Y, H:i" }}</div>
+        <div>Billing Month: {{ invoice.billing_month|date:"F Y" }}</div>
+      </td>
+    </tr>
+  </table>
+
+  <table class="details-table">
+    <thead>
+      <tr>
+        <th>Invoice #</th>
+        <th>Charge Type</th>
+        <th>Method</th>
+        <th>Reference</th>
+        <th class="text-right">Amount Paid (KSh)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>{{ invoice.invoice_number }}</td>
+        <td>{{ invoice.get_charge_type_display }}</td>
+        <td>{{ receipt.get_payment_method_display }}</td>
+        <td>{{ receipt.transaction_reference|default:payment.transaction_reference|default:"-" }}</td>
+        <td class="text-right">{{ receipt.amount_paid|floatformat:2 }}</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <table class="totals-table">
+    <tr>
+      <td>Invoice Total</td>
+      <td class="text-right">KSh {{ receipt.invoice_total|floatformat:2 }}</td>
+    </tr>
+    <tr class="grand-total">
+      <td>Amount Paid</td>
+      <td class="text-right">KSh {{ receipt.amount_paid|floatformat:2 }}</td>
+    </tr>
+    <tr>
+      <td>Balance Remaining</td>
+      <td class="text-right">KSh {{ invoice.balance|floatformat:2 }}</td>
+    </tr>
+  </table>
+
+  <div class="footer">
+    This is a system-generated official receipt from {{ company_name }}.<br>
+    Generated on {{ sent_at|date:"d M Y, H:i" }}.
+  </div>
+</body>
+</html>
