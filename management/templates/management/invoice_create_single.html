@@ -68,7 +68,7 @@
                         </div>
                     {% endif %}
 
-                    {% with current_category=form.invoice_category.value|default:request.GET.category|default:"RENT" %}
+                    {% with current_category=form.invoice_category.value|default:initial_category|default:"RENT" %}
                     <form method="post" id="singleInvoiceForm" novalidate>
                         {% csrf_token %}
 
@@ -101,12 +101,12 @@
                                 {{ form.charge_type }}
                             {% else %}
                                 <select name="charge_type" id="id_charge_type" class="form-select">
-                                    <option value="RENT" {% if request.GET.charge_type == "RENT" or not request.GET.charge_type %}selected{% endif %}>Rent</option>
-                                    <option value="WATER" {% if request.GET.charge_type == "WATER" %}selected{% endif %}>Water</option>
-                                    <option value="ELECTRICITY" {% if request.GET.charge_type == "ELECTRICITY" %}selected{% endif %}>Electricity</option>
-                                    <option value="GARBAGE" {% if request.GET.charge_type == "GARBAGE" %}selected{% endif %}>Garbage</option>
-                                    <option value="INTERNET" {% if request.GET.charge_type == "INTERNET" %}selected{% endif %}>Internet</option>
-                                    <option value="DEPOSIT" {% if request.GET.charge_type == "DEPOSIT" %}selected{% endif %}>Deposit</option>
+                                    <option value="RENT" {% if initial_charge_type == "RENT" or not initial_charge_type %}selected{% endif %}>Rent</option>
+                                    <option value="WATER" {% if initial_charge_type == "WATER" %}selected{% endif %}>Water</option>
+                                    <option value="ELECTRICITY" {% if initial_charge_type == "ELECTRICITY" %}selected{% endif %}>Electricity</option>
+                                    <option value="GARBAGE" {% if initial_charge_type == "GARBAGE" %}selected{% endif %}>Garbage</option>
+                                    <option value="INTERNET" {% if initial_charge_type == "INTERNET" %}selected{% endif %}>Internet</option>
+                                    <option value="DEPOSIT" {% if initial_charge_type == "DEPOSIT" %}selected{% endif %}>Deposit</option>
                                 </select>
                             {% endif %}
                         </div>

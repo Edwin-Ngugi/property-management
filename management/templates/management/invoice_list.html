@@ -210,9 +210,6 @@
     </div>
 
     <div class="invoices-actions">
-        <a href="{% url 'management-utilities' %}{% if selected_property %}?property={{ selected_property.pk }}{% endif %}" class="btn btn-outline-secondary btn-sm">
-            💧 Utilities
-        </a>
         <a href="{% url 'management-generate-bulk-invoices' %}{% if selected_property %}?property={{ selected_property.pk }}{% endif %}" class="btn btn-outline-primary btn-sm">
             Bulk Generate
         </a>
