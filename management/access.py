@@ -11,6 +11,30 @@ MANAGEMENT_ROLES = {
     "STAFF",
 }
 
+def get_accessible_properties(request):
+    """Return Property queryset scoped to the authenticated management user."""
+    from properties.models import Property
+
+    user = getattr(request, "user", None)
+    if not user or not user.is_authenticated:
+        return Property.objects.none()
+
+    if getattr(user, "is_superuser", False):
+        return Property.objects.all()
+
+    role = str(getattr(user, "role", "")).upper()
+    if role in {"ADMIN", "COMPANY_ADMIN"}:
+        company = getattr(user, "company", None)
+        if company is not None:
+            return Property.objects.filter(company=company)
+        return Property.objects.all()
+
+    # Adjust relation names if your Property/Manager/Staff model uses different M2M/FK fields
+    filters = Q(managers=user) | Q(company__users=user)
+    try:
+        return Property.objects.filter(filters).distinct()
+    except Exception:
+        return Property.objects.none()
 
 def is_management_user(user):
     """Utility function to verify management permissions."""
