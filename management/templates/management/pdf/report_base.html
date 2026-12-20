@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @page {
+    size: A4 {{ orientation|default:"portrait" }};
+    margin: 16mm 14mm 18mm 14mm;
+    @bottom-left { content: "Makazi Pro — Confidential Report"; font-size: 8pt; color: #64748b; }
+    @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; }
+  }
+  body { font-family: "DejaVu Sans", Arial, sans-serif; color: #0f172a; font-size: 9pt; margin: 0; }
+  .header { display: flex; justify-content: space-between; border-bottom: 2px solid #1e3a8a; padding-bottom: 8px; margin-bottom: 14px; }
+  .title { font-size: 14pt; font-weight: 700; margin: 0; }
+  .meta { font-size: 8pt; color: #475569; text-align: right; }
+  .kpis { display: flex; gap: 10px; margin-bottom: 14px; }
+  .kpi { flex: 1; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 10px; background: #f8fafc; }
+  .kpi-label { font-size: 7pt; text-transform: uppercase; color: #64748b; font-weight: 700; }
+  .kpi-val { font-size: 11pt; font-weight: 700; margin-top: 2px; }
+  table { width: 100%; border-collapse: collapse; font-size: 8pt; }
+  th { background: #1e3a8a; color: #fff; text-align: left; padding: 6px 8px; }
+  td { border-bottom: 1px solid #e2e8f0; padding: 6px 8px; }
+  .num { text-align: right; white-space: nowrap; }
+  tr { break-inside: avoid; }
+</style>
+</head>
+<body>
+  {% block pdf_content %}{% endblock %}
+</body>
+</html>

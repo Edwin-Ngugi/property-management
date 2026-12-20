@@ -373,10 +373,6 @@
                class="management-nav-item {% if active_nav == 'properties' or 'properties' in request.path and 'invoices' not in request.path and 'water-readings' not in request.path %}active{% endif %}">
                 <span>⌂</span> Properties
             </a>
-            <a href="{% url 'management-units' %}"
-               class="management-nav-item {% if active_nav == 'units' or request.resolver_match.url_name == 'management-units' %}active{% endif %}">
-                <span>▦</span> Units
-            </a>
             <a href="{% url 'management-utilities' %}"
                class="management-nav-item {% if active_nav == 'utilities' or request.resolver_match.url_name == 'management-utilities' or 'water-readings' in request.path %}active{% endif %}">
                 <span>💧</span> Utilities

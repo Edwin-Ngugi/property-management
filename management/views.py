@@ -2344,6 +2344,20 @@ def kra_mri_report_view(request):
     )
 
 
+def _parse_iso_date(value: str, fallback):
+    if not value:
+        return None, ""
+    try:
+        parsed = datetime.strptime(value, "%Y-%m-%d").date()
+        return parsed, parsed.strftime("%Y-%m-%d")
+    except ValueError:
+        return fallback, fallback.strftime("%Y-%m-%d") if fallback else ""
+
+
+def _export_format(request) -> str:
+    return (request.GET.get("format") or request.GET.get("export") or "").strip().lower()
+
+
 @management_access_required
 def tenant_statement_view(request):
     properties = get_accessible_properties(request)
@@ -2353,17 +2367,21 @@ def tenant_statement_view(request):
     )
 
     selected_property_id = (request.GET.get("property") or "").strip()
+    selected_property = None
     if selected_property_id.isdigit():
-        tenants = tenants.filter(
-            Q(leases__unit__property_id=int(selected_property_id))
-            | Q(unit__property_id=int(selected_property_id))
-        ).distinct()
+        selected_property = properties.filter(pk=int(selected_property_id)).first()
+        if selected_property:
+            tenants = tenants.filter(
+                Q(leases__unit__property=selected_property)
+                | Q(unit__property=selected_property)
+            ).distinct()
 
     tenant_id = (request.GET.get("tenant") or "").strip()
     has_start_param = "start_date" in request.GET
     has_end_param = "end_date" in request.GET
     start_date_str = (request.GET.get("start_date") or "").strip()
     end_date_str = (request.GET.get("end_date") or "").strip()
+    export_format = _export_format(request)
 
     selected_tenant = tenants.filter(pk=int(tenant_id)).first() if tenant_id.isdigit() else None
 
@@ -2371,11 +2389,16 @@ def tenant_statement_view(request):
     opening_balance = total_billed = total_paid = closing_balance = Decimal("0.00")
     active_or_latest_lease = None
     registered_date = None
+    start_date = None
+    end_date = None
 
     if selected_tenant:
-        tenant_leases = Lease.objects.filter(
-            tenant=selected_tenant, unit__property__in=properties
-        ).select_related("unit", "unit__property").order_by("-start_date", "-id")
+        today = timezone.localdate()
+        tenant_leases = (
+            Lease.objects.filter(tenant=selected_tenant, unit__property__in=properties)
+            .select_related("unit", "unit__property")
+            .order_by("-start_date", "-id")
+        )
         active_or_latest_lease = (
             tenant_leases.filter(status=Lease.Status.ACTIVE).first() or tenant_leases.first()
         )
@@ -2391,24 +2414,15 @@ def tenant_statement_view(request):
         if earliest_lease and earliest_lease.start_date:
             candidate_dates.append(earliest_lease.start_date)
 
-        registered_date = min(candidate_dates) if candidate_dates else timezone.localdate()
+        registered_date = min(candidate_dates) if candidate_dates else today
 
         if not has_start_param:
             start_date_str = registered_date.strftime("%Y-%m-%d")
         if not has_end_param:
-            end_date_str = timezone.localdate().strftime("%Y-%m-%d")
+            end_date_str = today.strftime("%Y-%m-%d")
 
-        try:
-            start_date = datetime.strptime(start_date_str, "%Y-%m-%d").date() if start_date_str else None
-        except ValueError:
-            start_date = registered_date
-            start_date_str = registered_date.strftime("%Y-%m-%d")
-
-        try:
-            end_date = datetime.strptime(end_date_str, "%Y-%m-%d").date() if end_date_str else None
-        except ValueError:
-            end_date = timezone.localdate()
-            end_date_str = end_date.strftime("%Y-%m-%d")
+        start_date, start_date_str = _parse_iso_date(start_date_str, registered_date)
+        end_date, end_date_str = _parse_iso_date(end_date_str, today)
 
         invoices_qs = RentInvoice.objects.filter(
             lease__tenant=selected_tenant, lease__unit__property__in=properties
@@ -2445,7 +2459,7 @@ def tenant_statement_view(request):
 
         raw_events = []
         for inv in invoices_qs:
-            tx_date = inv.billing_month or (inv.created_at.date() if inv.created_at else timezone.localdate())
+            tx_date = inv.billing_month or (inv.created_at.date() if inv.created_at else today)
             unit_label = inv.lease.unit.unit_number if inv.lease and inv.lease.unit else "—"
             month_label = inv.billing_month.strftime("%b %Y") if inv.billing_month else ""
             charge_label = inv.get_charge_type_display() if hasattr(inv, "get_charge_type_display") else "Billing"
@@ -2487,11 +2501,57 @@ def tenant_statement_view(request):
             ledger_entries.append(event)
         closing_balance = running
 
+        if export_format == "pdf":
+            tenant_name = (
+                selected_tenant.user.get_full_name() or selected_tenant.user.username
+                if getattr(selected_tenant, "user", None)
+                else str(selected_tenant)
+            )
+            headers = ["Date", "Reference", "Type", "Description", "Debit (KES)", "Credit (KES)", "Balance (KES)"]
+            pdf_rows = [
+                [
+                    e["date"].strftime("%d %b %Y") if hasattr(e["date"], "strftime") else "—",
+                    e["reference"],
+                    e["type"],
+                    e["description"],
+                    f"{e['debit']:,.2f}" if e["debit"] else "—",
+                    f"{e['credit']:,.2f}" if e["credit"] else "—",
+                    f"{e['running_balance']:,.2f}",
+                ]
+                for e in ledger_entries
+            ]
+            safe_slug = "".join(c if c.isalnum() else "_" for c in tenant_name).strip("_") or f"tenant_{selected_tenant.pk}"
+            return render_report_pdf_response(
+                request,
+                filename=f"tenant_statement_{safe_slug}.pdf",
+                title="Tenant Account Statement",
+                subtitle=f"Tenant: {tenant_name} | Period: {start_date_str} to {end_date_str}",
+                template_name="management/pdf/tenant_statement_pdf.html",
+                context={
+                    "selected_tenant": selected_tenant,
+                    "tenant_name": tenant_name,
+                    "active_or_latest_lease": active_or_latest_lease,
+                    "registered_date": registered_date,
+                    "start_date": start_date_str,
+                    "end_date": end_date_str,
+                    "opening_balance": opening_balance,
+                    "ledger_entries": ledger_entries,
+                    "total_billed": total_billed,
+                    "total_paid": total_paid,
+                    "closing_balance": closing_balance,
+                },
+                headers=headers,
+                rows=pdf_rows,
+                orientation="portrait",
+                inline=request.GET.get("download") != "1",
+            )
+
     return render(
         request,
         "management/reports/tenant_statement.html",
         {
             "properties": properties,
+            "selected_property": selected_property,
             "tenants": tenants,
             "selected_property_id": selected_property_id,
             "selected_tenant": selected_tenant,
@@ -2518,6 +2578,7 @@ def property_statement_view(request):
     has_end_param = "end_date" in request.GET
     start_date_str = (request.GET.get("start_date") or "").strip()
     end_date_str = (request.GET.get("end_date") or "").strip()
+    export_format = _export_format(request)
 
     selected_property = properties.filter(pk=int(property_id)).first() if property_id.isdigit() else None
 
@@ -2556,16 +2617,8 @@ def property_statement_view(request):
         if not has_end_param:
             end_date_str = today.strftime("%Y-%m-%d")
 
-        try:
-            start_date = datetime.strptime(start_date_str, "%Y-%m-%d").date() if start_date_str else None
-        except ValueError:
-            start_date = property_start_date
-            start_date_str = property_start_date.strftime("%Y-%m-%d")
-        try:
-            end_date = datetime.strptime(end_date_str, "%Y-%m-%d").date() if end_date_str else None
-        except ValueError:
-            end_date = today
-            end_date_str = today.strftime("%Y-%m-%d")
+        start_date, start_date_str = _parse_iso_date(start_date_str, property_start_date)
+        end_date, end_date_str = _parse_iso_date(end_date_str, today)
 
         payments_qs = base_payments
         expenses_qs = base_expenses
@@ -2655,6 +2708,49 @@ def property_statement_view(request):
         )
         unit_summary = {"total": total_units, "occupied": occupied_units, "vacant": max(total_units - occupied_units, 0)}
 
+        if export_format == "pdf":
+            headers = ["Date", "Ref", "Type", "Category", "Description", "Inflow (KES)", "Outflow (KES)", "Balance (KES)"]
+            pdf_rows = [
+                [
+                    e["date"].strftime("%d %b %Y") if hasattr(e["date"], "strftime") else "—",
+                    e["reference"],
+                    e["type"],
+                    e["category"],
+                    e["description"],
+                    f"{e['credit']:,.2f}" if e["credit"] else "—",
+                    f"{e['debit']:,.2f}" if e["debit"] else "—",
+                    f"{e['running_balance']:,.2f}",
+                ]
+                for e in ledger_entries
+            ]
+            safe_slug = "".join(c if c.isalnum() else "_" for c in selected_property.name).strip("_") or f"property_{selected_property.pk}"
+            return render_report_pdf_response(
+                request,
+                filename=f"property_statement_{safe_slug}.pdf",
+                title="Property Cash-Flow Statement",
+                subtitle=f"Property: {selected_property.name} | Period: {start_date_str} to {end_date_str}",
+                template_name="management/pdf/property_statement_pdf.html",
+                context={
+                    "selected_property": selected_property,
+                    "property_start_date": property_start_date,
+                    "start_date": start_date_str,
+                    "end_date": end_date_str,
+                    "opening_balance": opening_balance,
+                    "ledger_entries": ledger_entries,
+                    "total_collections": total_collections,
+                    "total_expenses": total_expenses,
+                    "net_cash_flow": net_cash_flow,
+                    "closing_balance": closing_balance,
+                    "total_invoiced": total_invoiced,
+                    "period_uncollected": period_uncollected,
+                    "unit_summary": unit_summary,
+                },
+                headers=headers,
+                rows=pdf_rows,
+                orientation="landscape",
+                inline=request.GET.get("download") != "1",
+            )
+
     return render(
         request,
         "management/reports/property_statement.html",
@@ -2702,6 +2798,7 @@ def arrears_report_view(request):
     selected_occupancy = (request.GET.get("occupancy") or "ALL").strip().upper()
     selected_aging = (request.GET.get("aging") or "ALL").strip().upper()
     search_query = (request.GET.get("search") or "").strip()
+    export_format = _export_format(request)
 
     if selected_property_id.isdigit():
         invoices_qs = invoices_qs.filter(lease__unit__property_id=int(selected_property_id))
@@ -2801,6 +2898,48 @@ def arrears_report_view(request):
             "balance": bal,
         })
 
+    if export_format == "pdf":
+        headers = ["Tenant", "Phone", "Property", "Unit", "Invoice #", "Type", "Due Date", "Aging", "Due", "Paid", "Balance"]
+        pdf_rows = [
+            [
+                r["tenant_name"] + (" (Vacated)" if r["is_vacated"] else ""),
+                r["tenant_phone"],
+                r["property_obj"].name if r["property_obj"] else "—",
+                r["unit_number"],
+                r["invoice_ref"],
+                r["charge_type_label"],
+                r["due_date"].strftime("%d %b %Y") if hasattr(r["due_date"], "strftime") else "—",
+                r["bucket_label"],
+                f"{r['amount_due']:,.2f}",
+                f"{r['amount_paid']:,.2f}",
+                f"{r['balance']:,.2f}",
+            ]
+            for r in arrears_rows
+        ]
+        return render_report_pdf_response(
+            request,
+            filename="arrears_aging_report.pdf",
+            title="Arrears & Aging Report",
+            subtitle=f"As of {today.strftime('%d %b %Y')} | Aging Filter: {selected_aging} | Occupancy: {selected_occupancy}",
+            template_name="management/pdf/arrears_report_pdf.html",
+            context={
+                "today": today,
+                "selected_occupancy": selected_occupancy,
+                "selected_aging": selected_aging,
+                "arrears_rows": arrears_rows,
+                "aging_summary": aging_summary,
+                "total_billed_on_arrears": total_billed_on_arrears,
+                "total_paid_on_arrears": total_paid_on_arrears,
+                "total_arrears": total_arrears,
+                "total_overdue": total_overdue,
+                "affected_tenants_count": len(affected_tenant_ids),
+            },
+            headers=headers,
+            rows=pdf_rows,
+            orientation="landscape",
+            inline=request.GET.get("download") != "1",
+        )
+
     return render(
         request,
         "management/reports/arrears_report.html",
@@ -2841,23 +2980,25 @@ def expenses_report_view(request):
     start_date_str = (request.GET.get("start_date") or "").strip()
     end_date_str = (request.GET.get("end_date") or "").strip()
     search_query = (request.GET.get("search") or "").strip()
+    export_format = _export_format(request)
 
+    selected_property = None
     if selected_property_id.isdigit():
-        expenses_qs = expenses_qs.filter(property_id=int(selected_property_id))
+        selected_property = properties.filter(pk=int(selected_property_id)).first()
+        if selected_property:
+            expenses_qs = expenses_qs.filter(property=selected_property)
     if selected_category and selected_category != "ALL":
         expenses_qs = expenses_qs.filter(category__iexact=selected_category)
     if selected_funding in {choice[0] for choice in Expense.FundingSource.choices}:
         expenses_qs = expenses_qs.filter(funding_source=selected_funding)
     if start_date_str:
-        try:
-            expenses_qs = expenses_qs.filter(expense_date__gte=datetime.strptime(start_date_str, "%Y-%m-%d").date())
-        except ValueError:
-            start_date_str = ""
+        _, start_date_str = _parse_iso_date(start_date_str, None)
+        if start_date_str:
+            expenses_qs = expenses_qs.filter(expense_date__gte=start_date_str)
     if end_date_str:
-        try:
-            expenses_qs = expenses_qs.filter(expense_date__lte=datetime.strptime(end_date_str, "%Y-%m-%d").date())
-        except ValueError:
-            end_date_str = ""
+        _, end_date_str = _parse_iso_date(end_date_str, None)
+        if end_date_str:
+            expenses_qs = expenses_qs.filter(expense_date__lte=end_date_str)
     if search_query:
         expenses_qs = expenses_qs.filter(
             Q(title__icontains=search_query)
@@ -2919,12 +3060,75 @@ def expenses_report_view(request):
 
     expense_count = len(expense_rows)
     average_expense = (total_expenses / Decimal(expense_count)) if expense_count > 0 else Decimal("0.00")
+    category_breakdown = [
+        {
+            "label": label,
+            "amount": amt,
+            "percentage": (amt / total_expenses * Decimal("100")) if total_expenses > 0 else Decimal("0.00"),
+        }
+        for label, amt in sorted(category_totals.items(), key=lambda item: item[1], reverse=True)
+    ]
+    property_breakdown = [
+        {
+            "name": name,
+            "amount": amt,
+            "percentage": (amt / total_expenses * Decimal("100")) if total_expenses > 0 else Decimal("0.00"),
+        }
+        for name, amt in sorted(property_totals.items(), key=lambda item: item[1], reverse=True)
+    ]
+
+    if export_format == "pdf":
+        headers = ["Ref", "Date", "Property", "Category", "Funding", "Title", "Description", "Recorded By", "Amount (KES)"]
+        pdf_rows = [
+            [
+                r["expense_ref"],
+                r["expense_date"].strftime("%d %b %Y") if hasattr(r["expense_date"], "strftime") else "—",
+                r["property_name"],
+                r["category_label"],
+                r["funding_label"],
+                r["title"],
+                r["description"],
+                r["recorded_by"],
+                f"{r['amount']:,.2f}",
+            ]
+            for r in expense_rows
+        ]
+        period_label = f"{start_date_str or 'All'} to {end_date_str or today.strftime('%Y-%m-%d')}"
+        return render_report_pdf_response(
+            request,
+            filename="expenses_report.pdf",
+            title="Property Expenses Report",
+            subtitle=f"Period: {period_label} | Category: {selected_category} | Funding: {selected_funding}",
+            template_name="management/pdf/expenses_report_pdf.html",
+            context={
+                "today": today,
+                "selected_property": selected_property,
+                "selected_category": selected_category,
+                "selected_funding_source": selected_funding,
+                "start_date": start_date_str,
+                "end_date": end_date_str,
+                "expense_rows": expense_rows,
+                "expense_count": expense_count,
+                "total_expenses": total_expenses,
+                "operating_rent_total": operating_rent_total,
+                "deposit_deduction_total": deposit_deduction_total,
+                "month_to_date_expenses": month_to_date_expenses,
+                "average_expense": average_expense,
+                "category_breakdown": category_breakdown,
+                "property_breakdown": property_breakdown,
+            },
+            headers=headers,
+            rows=pdf_rows,
+            orientation="landscape",
+            inline=request.GET.get("download") != "1",
+        )
 
     return render(
         request,
         "management/reports/expenses_report.html",
         {
             "properties": properties,
+            "selected_property": selected_property,
             "category_options": [{"value": str(code).upper(), "label": str(label)} for code, label in Expense.Category.choices],
             "funding_choices": Expense.FundingSource.choices,
             "selected_property_id": selected_property_id,
@@ -2940,22 +3144,8 @@ def expenses_report_view(request):
             "deposit_deduction_total": deposit_deduction_total,
             "month_to_date_expenses": month_to_date_expenses,
             "average_expense": average_expense,
-            "category_breakdown": [
-                {
-                    "label": label,
-                    "amount": amt,
-                    "percentage": (amt / total_expenses * Decimal("100")) if total_expenses > 0 else Decimal("0.00"),
-                }
-                for label, amt in sorted(category_totals.items(), key=lambda item: item[1], reverse=True)
-            ],
-            "property_breakdown": [
-                {
-                    "name": name,
-                    "amount": amt,
-                    "percentage": (amt / total_expenses * Decimal("100")) if total_expenses > 0 else Decimal("0.00"),
-                }
-                for name, amt in sorted(property_totals.items(), key=lambda item: item[1], reverse=True)
-            ],
+            "category_breakdown": category_breakdown,
+            "property_breakdown": property_breakdown,
             "today": today,
             "active_nav": "reports",
             "active_report": "expenses",
@@ -2972,6 +3162,7 @@ def month_on_month_report_view(request):
     selected_year_str = (request.GET.get("year") or "").strip()
     months_back_str = (request.GET.get("months") or "12").strip()
     quick_range = (request.GET.get("range") or "").strip().lower()
+    export_format = _export_format(request)
 
     scoped_properties = properties
     selected_property = None
@@ -3122,6 +3313,49 @@ def month_on_month_report_view(request):
     overall_collection_rate = min((total_collected_all / total_billed_all * Decimal("100")), Decimal("100.00")) if total_billed_all > 0 else Decimal("0.00")
     overall_expense_ratio = (total_expenses_all / total_collected_all * Decimal("100")) if total_collected_all > 0 else Decimal("0.00")
     active_rows = [r for r in mom_rows if r["collected"] > 0 or r["expenses"] > 0 or r["billed"] > 0]
+    display_rows = list(reversed(mom_rows))
+
+    if export_format == "pdf":
+        headers = ["Month", "Billed", "Collected", "Uncollected", "Expenses", "Net Income", "Coll. %", "Exp. %", "Occ. %", "Status"]
+        pdf_rows = [
+            [
+                r["month_label"],
+                f"{r['billed']:,.2f}",
+                f"{r['collected']:,.2f}",
+                f"{r['uncollected']:,.2f}",
+                f"{r['expenses']:,.2f}",
+                f"{r['net_income']:,.2f}",
+                f"{r['collection_rate']}%",
+                f"{r['expense_ratio']}%",
+                f"{r['occupancy_rate']}%",
+                r["status_label"],
+            ]
+            for r in display_rows
+        ]
+        scope_label = selected_property.name if selected_property else "All Properties"
+        return render_report_pdf_response(
+            request,
+            filename="month_on_month_report.pdf",
+            title="Month-on-Month Performance Report",
+            subtitle=f"Scope: {scope_label} | Months: {months_count_actual}",
+            template_name="management/pdf/month_on_month_pdf.html",
+            context={
+                "today": today,
+                "selected_property": selected_property,
+                "mom_rows": display_rows,
+                "total_billed": total_billed_all,
+                "total_collected": total_collected_all,
+                "total_uncollected": total_uncollected_all,
+                "total_expenses": total_expenses_all,
+                "total_net_income": total_net_income_all,
+                "overall_collection_rate": round(overall_collection_rate, 1),
+                "overall_expense_ratio": round(overall_expense_ratio, 1),
+            },
+            headers=headers,
+            rows=pdf_rows,
+            orientation="landscape",
+            inline=request.GET.get("download") != "1",
+        )
 
     return render(
         request,
@@ -3134,7 +3368,7 @@ def month_on_month_report_view(request):
             "selected_year": selected_year_str,
             "months_filter": months_back_str,
             "quick_range": quick_range,
-            "mom_rows": list(reversed(mom_rows)),
+            "mom_rows": display_rows,
             "chart_labels": json.dumps([r["month_label"] for r in mom_rows]),
             "chart_billed": json.dumps([float(r["billed"]) for r in mom_rows]),
             "chart_collected": json.dumps([float(r["collected"]) for r in mom_rows]),
@@ -3173,6 +3407,7 @@ def year_on_year_report_view(request):
     compare_mode = (request.GET.get("mode") or "full").strip().lower()
     if compare_mode not in {"full", "ytd"}:
         compare_mode = "full"
+    export_format = _export_format(request)
 
     scoped_properties = properties
     selected_property = None
@@ -3326,6 +3561,51 @@ def year_on_year_report_view(request):
     overall_collection_rate = min((grand_collected / grand_billed * Decimal("100")), Decimal("100.00")) if grand_billed > 0 else Decimal("0.00")
     overall_expense_ratio = (grand_expenses / grand_collected * Decimal("100")) if grand_collected > 0 else Decimal("0.00")
     active_yr_rows = [r for r in yoy_rows if r["collected"] > 0 or r["expenses"] > 0 or r["billed"] > 0]
+    display_rows = list(reversed(yoy_rows))
+
+    if export_format == "pdf":
+        headers = ["Year", "Billed", "Collected", "Uncollected", "Expenses", "Net Income", "Coll. %", "Exp. %", "Margin %", "Occ. %", "Signal"]
+        pdf_rows = [
+            [
+                str(r["year"]),
+                f"{r['billed']:,.2f}",
+                f"{r['collected']:,.2f}",
+                f"{r['uncollected']:,.2f}",
+                f"{r['expenses']:,.2f}",
+                f"{r['net_income']:,.2f}",
+                f"{r['collection_rate']}%",
+                f"{r['expense_ratio']}%",
+                f"{r['profit_margin']}%",
+                f"{r['avg_occupancy']}%",
+                r["signal_label"],
+            ]
+            for r in display_rows
+        ]
+        scope_label = selected_property.name if selected_property else "All Properties"
+        return render_report_pdf_response(
+            request,
+            filename="year_on_year_report.pdf",
+            title="Year-on-Year Performance Report",
+            subtitle=f"Scope: {scope_label} | Mode: {compare_mode.upper()}",
+            template_name="management/pdf/year_on_year_pdf.html",
+            context={
+                "today": today,
+                "selected_property": selected_property,
+                "compare_mode": compare_mode,
+                "yoy_rows": display_rows,
+                "grand_billed": grand_billed,
+                "grand_collected": grand_collected,
+                "grand_uncollected": grand_uncollected,
+                "grand_expenses": grand_expenses,
+                "grand_net_income": grand_net_income,
+                "overall_collection_rate": round(overall_collection_rate, 1),
+                "overall_expense_ratio": round(overall_expense_ratio, 1),
+            },
+            headers=headers,
+            rows=pdf_rows,
+            orientation="landscape",
+            inline=request.GET.get("download") != "1",
+        )
 
     palette = ["rgb(108, 117, 125)", "rgb(217, 119, 6)", "rgb(25, 135, 84)", "rgb(13, 110, 253)"]
     seasonality_datasets = [
@@ -3349,7 +3629,7 @@ def year_on_year_report_view(request):
             "selected_property": selected_property,
             "selected_property_id": selected_property_id,
             "compare_mode": compare_mode,
-            "yoy_rows": list(reversed(yoy_rows)),
+            "yoy_rows": display_rows,
             "current_yr_row": next((r for r in yoy_rows if r["year"] == today.year), None),
             "prior_yr_row": next((r for r in yoy_rows if r["year"] == today.year - 1), None),
             "best_noi_year": max(active_yr_rows, key=lambda r: r["net_income"]) if active_yr_rows else None,
@@ -3391,6 +3671,7 @@ def property_grouping_report_view(request):
     start_date_str = (request.GET.get("start_date") or "").strip()
     end_date_str = (request.GET.get("end_date") or "").strip()
     quick_range = (request.GET.get("range") or "").strip().lower()
+    export_format = _export_format(request)
 
     if quick_range == "ytd":
         start_date_str, end_date_str = today.replace(month=1, day=1).strftime("%Y-%m-%d"), today.strftime("%Y-%m-%d")
@@ -3399,17 +3680,8 @@ def property_grouping_report_view(request):
     elif quick_range == "mtd":
         start_date_str, end_date_str = today.replace(day=1).strftime("%Y-%m-%d"), today.strftime("%Y-%m-%d")
 
-    start_date = end_date = None
-    if start_date_str:
-        try:
-            start_date = datetime.strptime(start_date_str, "%Y-%m-%d").date()
-        except ValueError:
-            start_date_str = ""
-    if end_date_str:
-        try:
-            end_date = datetime.strptime(end_date_str, "%Y-%m-%d").date()
-        except ValueError:
-            end_date_str = ""
+    start_date, start_date_str = _parse_iso_date(start_date_str, None)
+    end_date, end_date_str = _parse_iso_date(end_date_str, None)
 
     scoped_properties = properties
     selected_property = None
@@ -3598,6 +3870,63 @@ def property_grouping_report_view(request):
     overall_rev_per_unit = (total_collected_all / Decimal(total_units_all)) if total_units_all > 0 else Decimal("0.00")
 
     group_by_labels = {"category": "Property Category", "city": "City / Location", "unit_type": "Unit Type"}
+    group_by_label = group_by_labels[group_by]
+
+    if export_format == "pdf":
+        headers = [group_by_label, "Props", "Units", "Occ. %", "Billed", "Collected", "Expenses", "Net Income", "Coll. %", "Rev/Unit", "Share %", "Signal"]
+        pdf_rows = [
+            [
+                r["label"],
+                str(r["property_count"]),
+                f"{r['occupied_units']}/{r['total_units']}",
+                f"{r['occupancy_rate']}%",
+                f"{r['billed']:,.2f}",
+                f"{r['collected']:,.2f}",
+                f"{r['expenses']:,.2f}" + ("*" if r["expenses_estimated"] else ""),
+                f"{r['net_income']:,.2f}",
+                f"{r['collection_rate']}%",
+                f"{r['rev_per_unit']:,.2f}",
+                f"{r['revenue_share']}%",
+                r["signal_label"],
+            ]
+            for r in group_rows
+        ]
+        scope_label = selected_property.name if selected_property else "All Properties"
+        period_label = f"{start_date_str or 'All'} to {end_date_str or today.strftime('%Y-%m-%d')}"
+        return render_report_pdf_response(
+            request,
+            filename=f"property_grouping_{group_by}.pdf",
+            title=f"Property Grouping Report ({group_by_label})",
+            subtitle=f"Scope: {scope_label} | Period: {period_label}",
+            template_name="management/pdf/property_grouping_pdf.html",
+            context={
+                "today": today,
+                "selected_property": selected_property,
+                "group_by": group_by,
+                "group_by_label": group_by_label,
+                "start_date": start_date_str,
+                "end_date": end_date_str,
+                "group_rows": group_rows,
+                "total_properties_count": len(props_list),
+                "total_units": total_units_all,
+                "total_occupied": total_occupied_all,
+                "total_vacant": total_vacant_all,
+                "total_potential": total_potential_all,
+                "total_billed": total_billed_all,
+                "total_collected": total_collected_all,
+                "total_uncollected": total_uncollected_all,
+                "total_expenses": total_expenses_all,
+                "total_net_income": total_net_income_all,
+                "overall_occupancy": round(overall_occupancy, 1),
+                "overall_collection_rate": round(overall_collection_rate, 1),
+                "overall_expense_ratio": round(overall_expense_ratio, 1),
+                "overall_rev_per_unit": overall_rev_per_unit,
+            },
+            headers=headers,
+            rows=pdf_rows,
+            orientation="landscape",
+            inline=request.GET.get("download") != "1",
+        )
 
     return render(
         request,
@@ -3607,7 +3936,7 @@ def property_grouping_report_view(request):
             "selected_property": selected_property,
             "selected_property_id": selected_property_id,
             "group_by": group_by,
-            "group_by_label": group_by_labels[group_by],
+            "group_by_label": group_by_label,
             "start_date": start_date_str,
             "end_date": end_date_str,
             "quick_range": quick_range,
@@ -3653,18 +3982,10 @@ def deleted_tenants_report_view(request):
     start_date_str = (request.GET.get("start_date") or "").strip()
     end_date_str = (request.GET.get("end_date") or "").strip()
     search_query = (request.GET.get("search") or "").strip()
+    export_format = _export_format(request)
 
-    start_date = end_date = None
-    if start_date_str:
-        try:
-            start_date = datetime.strptime(start_date_str, "%Y-%m-%d").date()
-        except ValueError:
-            start_date_str = ""
-    if end_date_str:
-        try:
-            end_date = datetime.strptime(end_date_str, "%Y-%m-%d").date()
-        except ValueError:
-            end_date_str = ""
+    start_date, start_date_str = _parse_iso_date(start_date_str, None)
+    end_date, end_date_str = _parse_iso_date(end_date_str, None)
 
     scoped_properties = properties
     selected_property = None
@@ -3723,6 +4044,7 @@ def deleted_tenants_report_view(request):
         "hole", "burn", "burnt", "stain", "flood", "fire", "structural",
         "vandal", "shatter", "dent", "faulty", "electrical", "plumbing", "repair",
     }
+
     def _is_damage_related(text_blob):
         low = (text_blob or "").lower()
         return any(kw in low for kw in damage_keywords)
@@ -3911,6 +4233,52 @@ def deleted_tenants_report_view(request):
 
     clean_exit_rate = round((Decimal(clean_exit_count) / Decimal(total_vacated_count) * Decimal("100")), 1) if total_vacated_count > 0 else Decimal("0.0")
 
+    if export_format == "pdf":
+        headers = ["Tenant", "Phone", "Property", "Unit", "Vacated", "Deposit", "Damage Cost", "Net Deposit", "Unsettled Bal.", "Condition"]
+        pdf_rows = [
+            [
+                r["tenant_name"],
+                r["phone"],
+                r["property_name"],
+                r["unit_number"],
+                r["vacated_date"].strftime("%d %b %Y") if hasattr(r["vacated_date"], "strftime") else "—",
+                f"{r['security_deposit']:,.2f}",
+                f"{r['damage_expense']:,.2f}",
+                f"{r['net_deposit_after_damage']:,.2f}",
+                f"{r['unsettled_balance']:,.2f}",
+                r["condition_label"],
+            ]
+            for r in tenant_rows
+        ]
+        scope_label = selected_property.name if selected_property else "All Properties"
+        period_label = f"{start_date_str or 'All'} to {end_date_str or today.strftime('%Y-%m-%d')}"
+        return render_report_pdf_response(
+            request,
+            filename="vacated_tenants_report.pdf",
+            title="Vacated / Deleted Tenants Exit Report",
+            subtitle=f"Scope: {scope_label} | Period: {period_label} | Condition: {condition_filter}",
+            template_name="management/pdf/deleted_tenants_pdf.html",
+            context={
+                "today": today,
+                "selected_property": selected_property,
+                "condition_filter": condition_filter,
+                "start_date": start_date_str,
+                "end_date": end_date_str,
+                "tenant_rows": tenant_rows,
+                "total_vacated_count": total_vacated_count,
+                "damage_flagged_count": damage_flagged_count,
+                "clean_exit_count": clean_exit_count,
+                "open_repairs_count": open_repairs_count,
+                "clean_exit_rate": clean_exit_rate,
+                "total_damage_expenses": total_damage_expenses,
+                "total_unsettled_balance": total_unsettled_balance,
+            },
+            headers=headers,
+            rows=pdf_rows,
+            orientation="landscape",
+            inline=request.GET.get("download") != "1",
+        )
+
     return render(
         request,
         "management/reports/deleted_tenants_report.html",
@@ -3946,7 +4314,10 @@ def _is_deposit_refunded(lease):
             return True
     if hasattr(lease, "vacation_requests"):
         for vr in lease.vacation_requests.all():
-            if any(bool(getattr(vr, flag, False)) for flag in ("deposit_refunded", "is_deposit_refunded", "refund_completed", "refunded")):
+            if any(
+                bool(getattr(vr, flag, False))
+                for flag in ("deposit_refunded", "is_deposit_refunded", "refund_completed", "refunded")
+            ):
                 return True
             if str(getattr(vr, "status", "") or "").upper() in {"REFUNDED", "COMPLETED", "SETTLED"}:
                 return True
@@ -3956,10 +4327,11 @@ def _is_deposit_refunded(lease):
 @management_access_required
 def report_deposits_view(request):
     properties = get_accessible_properties(request).order_by("name")
-    selected_property_id = request.GET.get("property", "").strip()
-    status_filter = request.GET.get("status", "").strip()
-    refund_filter = request.GET.get("refund_status", "").strip()
-    search_query = request.GET.get("q", "").strip()
+    selected_property_id = (request.GET.get("property") or "").strip()
+    status_filter = (request.GET.get("status") or "").strip()
+    refund_filter = (request.GET.get("refund_status") or "").strip().upper()
+    search_query = (request.GET.get("q") or "").strip()
+    export_format = _export_format(request)
 
     leases_qs = (
         Lease.objects.filter(unit__property__in=properties)
@@ -3968,16 +4340,33 @@ def report_deposits_view(request):
     )
     if hasattr(Lease, "vacation_requests"):
         leases_qs = leases_qs.prefetch_related("vacation_requests")
+
+    selected_property = None
     if selected_property_id.isdigit():
-        leases_qs = leases_qs.filter(unit__property_id=int(selected_property_id))
+        selected_property = properties.filter(pk=int(selected_property_id)).first()
+        if selected_property:
+            leases_qs = leases_qs.filter(unit__property=selected_property)
+
     if status_filter:
-        leases_qs = leases_qs.filter(status=status_filter)
+        leases_qs = leases_qs.filter(status__iexact=status_filter)
+
     if search_query:
         leases_qs = leases_qs.filter(
             Q(unit__unit_number__icontains=search_query)
             | Q(tenant__user__first_name__icontains=search_query)
             | Q(tenant__user__last_name__icontains=search_query)
             | Q(tenant__user__username__icontains=search_query)
+        )
+
+    # Pre-aggregate deposit-funded expenses per lease in one query when available
+    lease_ids = list(leases_qs.values_list("pk", flat=True))
+    deductions_by_lease = {}
+    if lease_ids and hasattr(Expense, "related_lease"):
+        deductions_by_lease = dict(
+            Expense.objects.filter(related_lease_id__in=lease_ids, funding_source="DEPOSIT")
+            .values("related_lease_id")
+            .annotate(total=Sum("amount"))
+            .values_list("related_lease_id", "total")
         )
 
     rows = []
@@ -3990,20 +4379,31 @@ def report_deposits_view(request):
         one_month_dep = getattr(unit, "one_month_deposit", Decimal("0.00")) or Decimal("0.00")
         held_amount = water_elec_dep + one_month_dep
 
-        deducted_amount = (
-            lease.expenses.filter(funding_source="DEPOSIT").aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
-            if hasattr(lease, "expenses")
-            else Decimal("0.00")
-        )
+        if deductions_by_lease:
+            deducted_amount = deductions_by_lease.get(lease.pk, Decimal("0.00")) or Decimal("0.00")
+        elif hasattr(lease, "expenses"):
+            deducted_amount = (
+                lease.expenses.filter(funding_source="DEPOSIT").aggregate(total=Sum("amount"))["total"]
+                or Decimal("0.00")
+            )
+        else:
+            deducted_amount = Decimal("0.00")
+
         net_balance = max(held_amount - deducted_amount, Decimal("0.00"))
 
         raw_status = str(lease.status or "").upper()
         unit_status = str(getattr(unit, "status", "") or "").upper()
         end_date = getattr(lease, "end_date", None)
-        has_vacated = raw_status in VACATED_LEASE_STATUSES or unit_status == "VACANT" or (end_date is not None and end_date <= today and raw_status != "ACTIVE")
+        has_vacated = (
+            raw_status in VACATED_LEASE_STATUSES
+            or unit_status == "VACANT"
+            or (end_date is not None and end_date <= today and raw_status != "ACTIVE")
+        )
 
         if has_vacated and net_balance > 0:
-            refund_status, refund_badge_type = ("Refunded", "refunded") if _is_deposit_refunded(lease) else ("Not Refunded", "unrefunded")
+            refund_status, refund_badge_type = (
+                ("Refunded", "refunded") if _is_deposit_refunded(lease) else ("Not Refunded", "unrefunded")
+            )
         elif has_vacated and net_balance == 0:
             refund_status, refund_badge_type = "Settled (KSh 0.00)", "settled"
         else:
@@ -4038,6 +4438,71 @@ def report_deposits_view(request):
             "refund_badge_type": refund_badge_type,
         })
 
+    if export_format == "csv":
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="deposits_report.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Property", "Unit", "Tenant", "Lease Status", "Water & Elec. Deposit (KES)",
+            "1-Month Deposit (KES)", "Held (KES)", "Deducted (KES)", "Net Balance (KES)", "Refund Status",
+        ])
+        for r in rows:
+            writer.writerow([
+                r["property_name"],
+                r["unit_number"],
+                r["tenant_name"],
+                r["status_display"],
+                f"{r['water_elec_deposit']:.2f}",
+                f"{r['one_month_deposit']:.2f}",
+                f"{r['held_amount']:.2f}",
+                f"{r['deducted_amount']:.2f}",
+                f"{r['net_balance']:.2f}",
+                r["refund_status"],
+            ])
+        return response
+
+    if export_format == "pdf":
+        headers = [
+            "Property", "Unit", "Tenant", "Status", "W&E Dep.",
+            "1M Dep.", "Held", "Deducted", "Net Balance", "Refund Status",
+        ]
+        pdf_rows = [
+            [
+                r["property_name"],
+                r["unit_number"],
+                r["tenant_name"],
+                r["status_display"],
+                f"{r['water_elec_deposit']:,.2f}",
+                f"{r['one_month_deposit']:,.2f}",
+                f"{r['held_amount']:,.2f}",
+                f"{r['deducted_amount']:,.2f}",
+                f"{r['net_balance']:,.2f}",
+                r["refund_status"],
+            ]
+            for r in rows
+        ]
+        scope_label = selected_property.name if selected_property else "All Properties"
+        return render_report_pdf_response(
+            request,
+            filename="deposits_report.pdf",
+            title="Security Deposits Report",
+            subtitle=f"Scope: {scope_label} | Refund Filter: {refund_filter or 'ALL'}",
+            template_name="management/pdf/deposits_report_pdf.html",
+            context={
+                "today": today,
+                "selected_property": selected_property,
+                "refund_filter": refund_filter,
+                "rows": rows,
+                "total_held": total_held,
+                "total_deducted": total_deducted,
+                "total_balance": total_balance,
+            },
+            headers=headers,
+            rows=pdf_rows,
+            orientation="landscape",
+            inline=request.GET.get("download") != "1",
+        )
+
     return render(
         request,
         "management/reports/report_deposits.html",
@@ -4045,6 +4510,7 @@ def report_deposits_view(request):
             "active_nav": "reports",
             "active_report": "deposits",
             "properties": properties,
+            "selected_property": selected_property,
             "selected_property_id": selected_property_id,
             "status_filter": status_filter,
             "refund_filter": refund_filter,
@@ -4063,17 +4529,117 @@ SETTLED_STATUSES = ("COMPLETED", "PAID", "CONFIRMED", "SUCCESS")
 FAILED_STATUSES = ("FAILED", "REVERSED", "CANCELLED")
 
 
+def _build_reportlab_table_pdf(
+    *,
+    title: str,
+    subtitle: str,
+    headers: list[str],
+    rows: list[list[str]],
+    landscape_mode: bool = True,
+) -> bytes:
+    """Fallback PDF renderer using ReportLab when WeasyPrint is unavailable."""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    buf = io.BytesIO()
+    page_size = landscape(A4) if landscape_mode else A4
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=page_size,
+        rightMargin=24,
+        leftMargin=24,
+        topMargin=28,
+        bottomMargin=28,
+        title=title,
+    )
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "PdfTitle", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=14, textColor=colors.HexColor("#0f172a")
+    )
+    sub_style = ParagraphStyle(
+        "PdfSub", parent=styles["Normal"], fontName="Helvetica", fontSize=8.5, textColor=colors.HexColor("#64748b")
+    )
+
+    story = [Paragraph(title, title_style)]
+    if subtitle:
+        story.extend([Spacer(1, 3), Paragraph(subtitle, sub_style)])
+    story.append(Spacer(1, 10))
+
+    table_data = [headers] + (rows or [["No records match the current filter."]])
+    col_count = max(len(headers), 1)
+    col_widths = [(page_size[0] - 48) / col_count] * col_count
+    tbl = Table(table_data, colWidths=col_widths, repeatRows=1)
+    tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e3a8a")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
+                ("PADDING", (0, 0), (-1, -1), 4),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
+            ]
+        )
+    )
+    story.append(tbl)
+    doc.build(story)
+    buf.seek(0)
+    return buf.getvalue()
+
+
+def render_report_pdf_response(
+    request,
+    *,
+    filename: str,
+    title: str,
+    subtitle: str,
+    template_name: str,
+    context: dict,
+    headers: list[str],
+    rows: list[list[str]],
+    orientation: str = "landscape",
+    inline: bool = True,
+) -> HttpResponse:
+    """Render a server-side PDF via WeasyPrint with ReportLab fallback."""
+    enriched = {
+        **context,
+        "generated_at": timezone.localtime(),
+        "orientation": orientation,
+        "is_pdf": True,
+    }
+    html = render_to_string(template_name, enriched, request=request)
+
+    if WEASYPRINT_AVAILABLE:
+        pdf_bytes = HTML(string=html, base_url=request.build_absolute_uri("/")).write_pdf()
+    else:
+        pdf_bytes = _build_reportlab_table_pdf(
+            title=title,
+            subtitle=subtitle,
+            headers=headers,
+            rows=rows,
+            landscape_mode=(orientation == "landscape"),
+        )
+
+    disposition = "inline" if inline else "attachment"
+    response = HttpResponse(pdf_bytes, content_type="application/pdf")
+    response["Content-Disposition"] = f'{disposition}; filename="{filename}"'
+    return response
+
+
 @management_access_required
 def report_payment_statement_view(request):
     properties = get_accessible_properties(request).order_by("name")
-    selected_property_id = request.GET.get("property", "").strip()
-    method_filter = request.GET.get("method", "").strip().upper()
+    selected_property_id = (request.GET.get("property") or "").strip()
+    method_filter = (request.GET.get("method") or "").strip().upper()
     # Default statements to settled/completed transactions unless explicitly overridden
-    status_filter = request.GET.get("status", "COMPLETED").strip().upper()
-    date_from = request.GET.get("date_from", "").strip()
-    date_to = request.GET.get("date_to", "").strip()
-    search_query = request.GET.get("q", "").strip()
-    export_format = request.GET.get("export", "").strip().lower()
+    status_filter = (request.GET.get("status") or "COMPLETED").strip().upper()
+    date_from = (request.GET.get("date_from") or "").strip()
+    date_to = (request.GET.get("date_to") or "").strip()
+    search_query = (request.GET.get("q") or "").strip()
+    export_format = (request.GET.get("export") or request.GET.get("format") or "").strip().lower()
 
     payment_fields = {f.name for f in Payment._meta.get_fields()}
     date_field = next(
@@ -4223,6 +4789,10 @@ def report_payment_statement_view(request):
     # Display newest first while preserving chronological running balances
     rows = list(reversed(ledger_rows))
 
+    period_start = date_from or (min(dates_seen).strftime("%d %b %Y") if dates_seen and hasattr(min(dates_seen), "strftime") else "Beginning")
+    period_end = date_to or (max(dates_seen).strftime("%d %b %Y") if dates_seen and hasattr(max(dates_seen), "strftime") else "Present")
+    statement_period = f"{period_start} — {period_end}"
+
     if export_format == "csv":
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = 'attachment; filename="payment_statement.csv"'
@@ -4240,8 +4810,43 @@ def report_payment_statement_view(request):
             ])
         return response
 
-    period_start = date_from or (min(dates_seen).strftime("%d %b %Y") if dates_seen and hasattr(min(dates_seen), "strftime") else "Beginning")
-    period_end = date_to or (max(dates_seen).strftime("%d %b %Y") if dates_seen and hasattr(max(dates_seen), "strftime") else "Present")
+    if export_format == "pdf":
+        headers = ["Date", "Property", "Unit", "Tenant", "Invoice #", "Method", "Reference #", "Amount", "Running", "Status"]
+        pdf_rows = [
+            [
+                r["date"].strftime("%d %b %Y") if hasattr(r["date"], "strftime") else "—",
+                r["property_name"],
+                r["unit_number"],
+                r["tenant_name"],
+                r["invoice_number"],
+                r["method"],
+                r["reference"],
+                f"{r['amount']:,.2f}",
+                f"{r['running_balance']:,.2f}",
+                r["status_display"],
+            ]
+            for r in rows
+        ]
+        return render_report_pdf_response(
+            request,
+            filename="payment_statement.pdf",
+            title="Payment Statement",
+            subtitle=f"Period: {statement_period} | Basis: {status_filter}",
+            template_name="management/pdf/payment_statement_pdf.html",
+            context={
+                "statement_period": statement_period,
+                "status_filter": status_filter,
+                "total_collected": total_collected,
+                "total_pending": total_pending,
+                "total_failed": total_failed,
+                "payment_count": len(rows),
+                "rows": rows,
+            },
+            headers=headers,
+            rows=pdf_rows,
+            orientation="landscape",
+            inline=request.GET.get("download") != "1",
+        )
 
     return render(
         request,
@@ -4256,7 +4861,7 @@ def report_payment_statement_view(request):
             "date_from": date_from,
             "date_to": date_to,
             "search_query": search_query,
-            "statement_period": f"{period_start} — {period_end}",
+            "statement_period": statement_period,
             "rows": rows,
             "payment_count": len(rows),
             "total_collected": total_collected,
@@ -4366,6 +4971,11 @@ def generate_financial_pdf(request, property_id):
         chart_buffer.seek(0)
 
         pdf_buffer = io.BytesIO()
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import letter
+        from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+        from reportlab.platypus import HRFlowable, Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
         doc = SimpleDocTemplate(
             pdf_buffer,
             pagesize=letter,
@@ -4509,14 +5119,13 @@ def generate_financial_pdf(request, property_id):
         doc.build(elements)
         pdf_buffer.seek(0)
         filename = f"{property_obj.name.replace(' ', '_')}_Financial_Report.pdf"
+        disposition = "attachment" if request.GET.get("download") == "1" else "inline"
         response = HttpResponse(pdf_buffer.getvalue(), content_type="application/pdf")
-        response["Content-Disposition"] = f'inline; filename="{filename}"'
+        response["Content-Disposition"] = f'{disposition}; filename="{filename}"'
         return response
     except Exception as e:
         messages.error(request, f"Failed to generate the PDF report: {str(e)}")
         return redirect("property-analysis-detail", property_id=property_id)
-
-from django.db.models.functions import Coalesce, Greatest
 
 
 @management_access_required
@@ -4528,7 +5137,6 @@ def management_utilities_view(request):
     properties = get_accessible_properties(request).order_by("name")
     today = timezone.localdate()
 
-    # Determine utility charge types dynamically from your RentInvoice model
     all_charge_choices = list(RentInvoice.ChargeType.choices)
     utility_charge_types = [
         code for code, _ in all_charge_choices
@@ -4539,7 +5147,6 @@ def management_utilities_view(request):
         if code in utility_charge_types
     ]
 
-    # Base queryset scoped to accessible properties
     invoices_qs = (
         RentInvoice.objects.filter(
             lease__unit__property__in=properties,
@@ -4555,12 +5162,12 @@ def management_utilities_view(request):
         .order_by("-billing_month", "-created_at")
     )
 
-    # Read query filters
     selected_property_id = (request.GET.get("property") or "").strip()
     selected_type = (request.GET.get("charge_type") or "ALL").strip().upper()
     selected_status = (request.GET.get("status") or "ALL").strip().upper()
     raw_month = (request.GET.get("billing_month") or "").strip()
     search_query = (request.GET.get("search") or "").strip()
+    export_format = (request.GET.get("export") or request.GET.get("format") or "").strip().lower()
 
     selected_property = None
     if selected_property_id.isdigit():
@@ -4589,7 +5196,6 @@ def management_utilities_view(request):
             | Q(lease__tenant__user__username__icontains=search_query)
         )
 
-    # Summary KPIs
     decimal_field = DecimalField(max_digits=12, decimal_places=2)
     zero = Value(Decimal("0.00"))
 
@@ -4633,7 +5239,48 @@ def management_utilities_view(request):
         or Decimal("0.00")
     )
 
-    # Properties eligible for metered water readings (excluding INCLUDED_IN_RENT)
+    if export_format == "pdf":
+        headers = ["Invoice #", "Property", "Unit", "Tenant", "Type", "Month", "Due", "Paid", "Balance", "Status"]
+        pdf_rows = []
+        for inv in invoices_qs[:500]:
+            amt_due = inv.amount_due or Decimal("0.00")
+            amt_paid = inv.amount_paid or Decimal("0.00")
+            bal = max(amt_due - amt_paid, Decimal("0.00"))
+            tenant_user = getattr(getattr(getattr(inv, "lease", None), "tenant", None), "user", None)
+            tenant_name = (tenant_user.get_full_name() or tenant_user.username) if tenant_user else "—"
+            pdf_rows.append([
+                inv.invoice_number or f"INV-{inv.id}",
+                inv.lease.unit.property.name if inv.lease and inv.lease.unit and inv.lease.unit.property else "—",
+                inv.lease.unit.unit_number if inv.lease and inv.lease.unit else "—",
+                tenant_name,
+                inv.get_charge_type_display() if hasattr(inv, "get_charge_type_display") else inv.charge_type,
+                inv.billing_month.strftime("%b %Y") if inv.billing_month else "—",
+                f"{amt_due:,.2f}",
+                f"{amt_paid:,.2f}",
+                f"{bal:,.2f}",
+                inv.get_status_display() if hasattr(inv, "get_status_display") else inv.status,
+            ])
+        return render_report_pdf_response(
+            request,
+            filename="utilities_report.pdf",
+            title="Utilities Billing Report",
+            subtitle=f"Month: {billing_month_value or 'All'} | Type: {selected_type}",
+            template_name="management/pdf/utilities_report_pdf.html",
+            context={
+                "invoices": invoices_qs[:500],
+                "billing_month_value": billing_month_value,
+                "selected_type": selected_type,
+                "total_billed": totals["total_billed"],
+                "total_collected": totals["total_collected"],
+                "total_outstanding": total_outstanding,
+                "total_units_consumed": totals["total_units_consumed"],
+            },
+            headers=headers,
+            rows=pdf_rows,
+            orientation="landscape",
+            inline=request.GET.get("download") != "1",
+        )
+
     metered_properties = [
         prop for prop in properties
         if str(getattr(prop, "water_billing_mode", "") or "").upper() != "INCLUDED_IN_RENT"
@@ -4730,7 +5377,6 @@ def invoice_list_view(request):
             | Q(lease__tenant__user__username__icontains=search_query)
         )
 
-    # Compute status counts before applying the status filter so pills show full context
     raw_counts = dict(
         base_qs.values("status").annotate(count=Count("id")).values_list("status", "count")
     )
@@ -4762,10 +5408,17 @@ def invoice_list_view(request):
     totals = filtered_qs.aggregate(
         total_billed=Coalesce(Sum("amount_due"), zero, output_field=decimal_field),
         total_collected=Coalesce(Sum("amount_paid"), zero, output_field=decimal_field),
-    )
-    total_outstanding = (
-        filtered_qs.filter(annotated_balance__gt=Decimal("0.00"))
-        .aggregate(total=Coalesce(Sum("annotated_balance"), zero, output_field=decimal_field))["total"]
+        total_outstanding=Coalesce(
+            Sum(
+                Case(
+                    When(annotated_balance__gt=Decimal("0.00"), then=F("annotated_balance")),
+                    default=zero,
+                    output_field=decimal_field,
+                )
+            ),
+            zero,
+            output_field=decimal_field,
+        ),
     )
 
     paginator = Paginator(filtered_qs, 25)
@@ -4798,11 +5451,12 @@ def invoice_list_view(request):
             "partial_count": partial_count,
             "total_billed": totals["total_billed"],
             "total_collected": totals["total_collected"],
-            "total_outstanding": total_outstanding,
+            "total_outstanding": totals["total_outstanding"],
             "today": today,
             "active_nav": "invoices",
         },
     )
+
 
 @management_access_required
 def payments_list_view(request):
@@ -4813,52 +5467,78 @@ def payments_list_view(request):
     status_filter = (request.GET.get("status") or "ALL").strip().upper()
     search = (request.GET.get("search") or "").strip()
 
-    payments_qs = (
-        Payment.objects.filter(invoice__lease__unit__property__in=accessible_properties)
-        .select_related(
-            "invoice",
-            "invoice__lease__unit__property",
-            "tenant__user",
-        )
-        .order_by("-payment_date", "-id")
+    payment_fields = {f.name for f in Payment._meta.get_fields()}
+    date_field = next(
+        (f for f in ("payment_date", "paid_at", "transaction_date", "created_at") if f in payment_fields),
+        "id",
     )
 
+    payments_qs = Payment.objects.filter(invoice__lease__unit__property__in=accessible_properties)
+
+    rel_paths = [
+        "invoice",
+        "invoice__lease",
+        "invoice__lease__unit",
+        "invoice__lease__unit__property",
+        "invoice__lease__tenant",
+        "invoice__lease__tenant__user",
+    ]
+    if "tenant" in payment_fields:
+        rel_paths.append("tenant__user")
+    payments_qs = payments_qs.select_related(*rel_paths)
+
+    selected_property = None
     if property_id.isdigit():
-        payments_qs = payments_qs.filter(invoice__lease__unit__property_id=int(property_id))
-    if method in {
-        Payment.Method.EQUITY,
-        Payment.Method.BANK,
-        Payment.Method.CASH,
-        Payment.Method.OTHER,
-    }:
-        payments_qs = payments_qs.filter(method=method)
-    if status_filter in {
-        Payment.Status.COMPLETED,
-        Payment.Status.PENDING,
-        Payment.Status.FAILED,
-        Payment.Status.REVERSED,
-    }:
+        selected_property = accessible_properties.filter(pk=int(property_id)).first()
+        if selected_property:
+            payments_qs = payments_qs.filter(invoice__lease__unit__property=selected_property)
+
+    valid_methods = {choice[0] for choice in Payment.Method.choices} if hasattr(Payment, "Method") else set()
+    if method != "ALL" and (not valid_methods or method in valid_methods):
+        if "method" in payment_fields:
+            payments_qs = payments_qs.filter(method=method)
+        elif "payment_method" in payment_fields:
+            payments_qs = payments_qs.filter(payment_method=method)
+
+    valid_statuses = {choice[0] for choice in Payment.Status.choices} if hasattr(Payment, "Status") else set()
+    if status_filter != "ALL" and (not valid_statuses or status_filter in valid_statuses):
         payments_qs = payments_qs.filter(status=status_filter)
+
     if search:
-        payments_qs = payments_qs.filter(
-            Q(transaction_reference__icontains=search)
-            | Q(invoice__invoice_number__icontains=search)
+        search_q = (
+            Q(invoice__invoice_number__icontains=search)
             | Q(invoice__lease__unit__unit_number__icontains=search)
-            | Q(phone_number__icontains=search)
-            | Q(notes__icontains=search)
+            | Q(invoice__lease__tenant__user__first_name__icontains=search)
+            | Q(invoice__lease__tenant__user__last_name__icontains=search)
+            | Q(invoice__lease__tenant__user__username__icontains=search)
         )
+        for field_name in ("transaction_reference", "reference_number", "mpesa_receipt_number", "phone_number", "notes"):
+            if field_name in payment_fields:
+                search_q |= Q(**{f"{field_name}__icontains": search})
+        payments_qs = payments_qs.filter(search_q)
+
+    payments_qs = payments_qs.order_by(f"-{date_field}", "-id")
+
+    decimal_field = DecimalField(max_digits=12, decimal_places=2)
+    zero = Value(Decimal("0.00"))
+    equity_filter = Q(status=Payment.Status.COMPLETED)
+    if "method" in payment_fields:
+        equity_filter &= Q(method=Payment.Method.EQUITY)
+    elif "payment_method" in payment_fields:
+        equity_filter &= Q(payment_method=Payment.Method.EQUITY)
+    else:
+        equity_filter = Q(pk__in=[])
 
     totals = payments_qs.aggregate(
         total_completed=Coalesce(
             Sum("amount", filter=Q(status=Payment.Status.COMPLETED)),
-            Decimal("0.00"),
+            zero,
+            output_field=decimal_field,
         ),
         total_equity=Coalesce(
-            Sum(
-                "amount",
-                filter=Q(method=Payment.Method.EQUITY, status=Payment.Status.COMPLETED),
-            ),
-            Decimal("0.00"),
+            Sum("amount", filter=equity_filter),
+            zero,
+            output_field=decimal_field,
         ),
     )
 
@@ -4871,14 +5551,16 @@ def payments_list_view(request):
         status=EquityTransactionLog.Status.UNMATCHED
     ).order_by("-processed_at", "-id")
 
-    if not (getattr(request.user, "role", None) == "ADMIN" or request.user.is_superuser):
+    role = str(getattr(request.user, "role", "") or "").upper()
+    if not (role == "ADMIN" or request.user.is_superuser):
         if account_numbers:
             unmatched_qs = unmatched_qs.filter(account_number__in=account_numbers)
         else:
             unmatched_qs = unmatched_qs.none()
 
+    unmatched_count = unmatched_qs.count()
     unmatched_total = unmatched_qs.aggregate(
-        total=Coalesce(Sum("amount"), Decimal("0.00"))
+        total=Coalesce(Sum("amount"), zero, output_field=decimal_field)
     )["total"]
 
     open_invoices = (
@@ -4891,17 +5573,24 @@ def payments_list_view(request):
     paginator = Paginator(payments_qs, 25)
     page_obj = paginator.get_page(request.GET.get("page"))
 
+    query_params = request.GET.copy()
+    query_params.pop("page", None)
+    pagination_query = query_params.urlencode()
+
     return render(
         request,
         "management/payment_list.html",
         {
             "payments": page_obj.object_list,
             "page_obj": page_obj,
+            "paginator": paginator,
+            "pagination_query": pagination_query,
             "unmatched_logs": unmatched_qs[:50],
-            "unmatched_count": unmatched_qs.count(),
+            "unmatched_count": unmatched_count,
             "unmatched_total": unmatched_total,
             "open_invoices": open_invoices,
             "properties": accessible_properties,
+            "selected_property": selected_property,
             "selected_property_id": property_id,
             "selected_method": method,
             "selected_status": status_filter,
@@ -4939,32 +5628,48 @@ def reconcile_equity_log_view(request, log_id):
                 lease__unit__property__in=accessible_properties,
             )
 
+            payment_fields = {f.name for f in Payment._meta.get_fields()}
+            defaults = {
+                "invoice": invoice,
+                "amount": log_entry.amount,
+                "status": Payment.Status.COMPLETED,
+                "payment_date": timezone.now(),
+            }
+            if "tenant" in payment_fields:
+                defaults["tenant"] = invoice.lease.tenant
+            if "method" in payment_fields:
+                defaults["method"] = Payment.Method.EQUITY
+            elif "payment_method" in payment_fields:
+                defaults["payment_method"] = Payment.Method.EQUITY
+            if "equity_account_number" in payment_fields:
+                defaults["equity_account_number"] = log_entry.account_number
+            if "phone_number" in payment_fields:
+                defaults["phone_number"] = log_entry.payer_phone
+            if "notes" in payment_fields:
+                ref_label = log_entry.bill_reference or log_entry.bank_reference
+                defaults["notes"] = f"Manually reconciled from Equity log ({ref_label})"
+
+            ref_field = "transaction_reference" if "transaction_reference" in payment_fields else "reference_number"
             payment, created = Payment.objects.get_or_create(
-                transaction_reference=log_entry.bank_reference,
-                defaults={
-                    "invoice": invoice,
-                    "tenant": invoice.lease.tenant,
-                    "amount": log_entry.amount,
-                    "method": Payment.Method.EQUITY,
-                    "status": Payment.Status.COMPLETED,
-                    "equity_account_number": log_entry.account_number,
-                    "phone_number": log_entry.payer_phone,
-                    "payment_date": timezone.now(),
-                    "notes": f"Manually reconciled from Equity log ({log_entry.bill_reference or log_entry.bank_reference})",
-                },
+                **{ref_field: log_entry.bank_reference, "defaults": defaults}
             )
             if not created and payment.status != Payment.Status.COMPLETED:
                 payment.invoice = invoice
-                payment.tenant = invoice.lease.tenant
+                if "tenant" in payment_fields:
+                    payment.tenant = invoice.lease.tenant
                 payment.amount = log_entry.amount
-                payment.method = Payment.Method.EQUITY
+                if "method" in payment_fields:
+                    payment.method = Payment.Method.EQUITY
+                elif "payment_method" in payment_fields:
+                    payment.payment_method = Payment.Method.EQUITY
                 payment.status = Payment.Status.COMPLETED
-                payment.equity_account_number = log_entry.account_number
-                payment.phone_number = log_entry.payer_phone
+                if "equity_account_number" in payment_fields:
+                    payment.equity_account_number = log_entry.account_number
+                if "phone_number" in payment_fields:
+                    payment.phone_number = log_entry.payer_phone
                 payment.payment_date = payment.payment_date or timezone.now()
                 payment.save()
 
-            # Payment.save() already updates invoice.amount_paid, invoice.status, and MRI tax
             invoice.refresh_from_db()
             receipt = issue_receipt_for_paid_invoice(payment, invoice)
 
