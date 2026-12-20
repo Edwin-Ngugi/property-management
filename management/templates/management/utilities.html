@@ -219,11 +219,11 @@
             {% endif %}
         {% endif %}
 
-        <a href="{% url 'management-invoice-create-single' %}?charge_type=WATER{% if selected_property %}&property={{ selected_property.pk }}{% endif %}" class="btn btn-outline-primary btn-sm">
+        <a href="{% url 'management-create-invoice' %}?charge_type=WATER{% if selected_property %}&property={{ selected_property.pk }}{% endif %}" class="btn btn-outline-primary btn-sm">
             🧾 Record Water Bill
         </a>
 
-        <a href="{% url 'management-invoice-create-single' %}{% if selected_property %}?property={{ selected_property.pk }}{% endif %}" class="btn btn-primary btn-sm">
+        <a href="{% url 'management-create-invoice' %}{% if selected_property %}?property={{ selected_property.pk }}{% endif %}" class="btn btn-primary btn-sm">
             + Create Utility Invoice
         </a>
     </div>
