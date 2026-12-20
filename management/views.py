@@ -13,6 +13,9 @@ from django.contrib.messages import get_messages
 from django.core.exceptions import ValidationError
 from django.core.mail import EmailMessage
 from django.db import IntegrityError, transaction
+from collections import Counter
+from django.core.paginator import Paginator
+from .reminders import send_arrears_reminder_view
 from django.db.models import (
     Case,
     Count,
