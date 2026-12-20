@@ -45,6 +45,7 @@ from .views import (
 from .reminders import send_arrears_reminder_view
 from tenants.views import TenantRegisterView
 
+
 urlpatterns = [
     # =====================================================
     # AUTHENTICATION

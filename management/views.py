@@ -28,6 +28,7 @@ from django.db.models import (
     Value,
     When,
 )
+from django.views.decorators.http import require_POST
 from django.db.models.functions import Coalesce
 from django.http import FileResponse, HttpResponse
 from django.middleware.csrf import rotate_token
