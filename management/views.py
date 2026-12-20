@@ -2433,7 +2433,7 @@ def tenant_statement_view(request):
             invoice__lease__tenant=selected_tenant,
             invoice__lease__unit__property__in=properties,
             status=completed_val,
-        ).select_related("invoice", "invoice__lease__unit")
+        ).select_related("invoice", "invoice__lease__unit", "invoice__lease__unit__property")
 
         pay_date_lookup = _date_lookup_prefix(Payment, "payment_date")
 
@@ -2460,6 +2460,8 @@ def tenant_statement_view(request):
         raw_events = []
         for inv in invoices_qs:
             tx_date = inv.billing_month or (inv.created_at.date() if inv.created_at else today)
+            prop_obj = inv.lease.unit.property if inv.lease and inv.lease.unit else None
+            prop_label = prop_obj.name if prop_obj else "—"
             unit_label = inv.lease.unit.unit_number if inv.lease and inv.lease.unit else "—"
             month_label = inv.billing_month.strftime("%b %Y") if inv.billing_month else ""
             charge_label = inv.get_charge_type_display() if hasattr(inv, "get_charge_type_display") else "Billing"
@@ -2470,7 +2472,7 @@ def tenant_statement_view(request):
                 "id": inv.id,
                 "reference": getattr(inv, "invoice_number", None) or f"INV-{inv.id}",
                 "type": "Invoice",
-                "description": f"{charge_label} ({month_label}) — Unit {unit_label}{extra_meter}".strip(),
+                "description": f"{charge_label} ({month_label}) — {prop_label} / Unit {unit_label}{extra_meter}".strip(),
                 "debit": inv.amount_due or Decimal("0.00"),
                 "credit": Decimal("0.00"),
             })
@@ -2480,13 +2482,22 @@ def tenant_statement_view(request):
             ref = getattr(pay, "reference_number", None) or getattr(pay, "mpesa_receipt_number", None) or f"PAY-{pay.id}"
             inv_ref = getattr(pay.invoice, "invoice_number", None) or f"INV-{pay.invoice_id}"
             method = getattr(pay, "method", "") or "Payment"
+            lease_obj = getattr(pay.invoice, "lease", None) if pay.invoice else None
+            unit_obj = getattr(lease_obj, "unit", None) if lease_obj else None
+            prop_obj = getattr(unit_obj, "property", None) if unit_obj else None
+            loc_parts = []
+            if prop_obj and prop_obj.name:
+                loc_parts.append(prop_obj.name)
+            if unit_obj and unit_obj.unit_number:
+                loc_parts.append(f"Unit {unit_obj.unit_number}")
+            loc_suffix = f" ({' / '.join(loc_parts)})" if loc_parts else ""
             raw_events.append({
                 "date": tx_date,
                 "sort_order": 1,
                 "id": pay.id,
                 "reference": ref,
                 "type": "Payment",
-                "description": f"{method} Payment against {inv_ref}",
+                "description": f"{method} Payment against {inv_ref}{loc_suffix}",
                 "debit": Decimal("0.00"),
                 "credit": pay.amount or Decimal("0.00"),
             })
@@ -2507,6 +2518,18 @@ def tenant_statement_view(request):
                 if getattr(selected_tenant, "user", None)
                 else str(selected_tenant)
             )
+            lease_unit = active_or_latest_lease.unit if active_or_latest_lease else None
+            lease_prop = lease_unit.property if lease_unit else None
+            prop_name = lease_prop.name if lease_prop else (selected_property.name if selected_property else "—")
+            unit_num = lease_unit.unit_number if lease_unit else "—"
+
+            period_part = (
+                f" | Period: {start_date_str or 'Start'} to {end_date_str or 'Present'}"
+                if (start_date_str or end_date_str)
+                else ""
+            )
+            subtitle = f"Tenant: {tenant_name} | Property: {prop_name} | Unit: {unit_num}{period_part}"
+
             headers = ["Date", "Reference", "Type", "Description", "Debit (KES)", "Credit (KES)", "Balance (KES)"]
             pdf_rows = [
                 [
@@ -2525,11 +2548,13 @@ def tenant_statement_view(request):
                 request,
                 filename=f"tenant_statement_{safe_slug}.pdf",
                 title="Tenant Account Statement",
-                subtitle=f"Tenant: {tenant_name} | Period: {start_date_str} to {end_date_str}",
+                subtitle=subtitle,
                 template_name="management/pdf/tenant_statement_pdf.html",
                 context={
                     "selected_tenant": selected_tenant,
                     "tenant_name": tenant_name,
+                    "property_name": prop_name,
+                    "unit_number": unit_num,
                     "active_or_latest_lease": active_or_latest_lease,
                     "registered_date": registered_date,
                     "start_date": start_date_str,
@@ -4529,6 +4554,8 @@ SETTLED_STATUSES = ("COMPLETED", "PAID", "CONFIRMED", "SUCCESS")
 FAILED_STATUSES = ("FAILED", "REVERSED", "CANCELLED")
 
 
+from xml.sax.saxutils import escape
+
 def _build_reportlab_table_pdf(
     *,
     title: str,
@@ -4561,29 +4588,67 @@ def _build_reportlab_table_pdf(
     sub_style = ParagraphStyle(
         "PdfSub", parent=styles["Normal"], fontName="Helvetica", fontSize=8.5, textColor=colors.HexColor("#64748b")
     )
+    header_style = ParagraphStyle(
+        "PdfHdr", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=7.5, textColor=colors.whitesmoke
+    )
+    cell_style = ParagraphStyle(
+        "PdfCell", parent=styles["Normal"], fontName="Helvetica", fontSize=7.5, leading=9.5, textColor=colors.HexColor("#0f172a"), wordWrap="CJK"
+    )
+    cell_num_style = ParagraphStyle(
+        "PdfCellNum", parent=cell_style, alignment=2  # TA_RIGHT
+    )
 
-    story = [Paragraph(title, title_style)]
+    story = [Paragraph(escape(title), title_style)]
     if subtitle:
-        story.extend([Spacer(1, 3), Paragraph(subtitle, sub_style)])
+        story.extend([Spacer(1, 3), Paragraph(escape(subtitle), sub_style)])
     story.append(Spacer(1, 10))
 
-    table_data = [headers] + (rows or [["No records match the current filter."]])
     col_count = max(len(headers), 1)
-    col_widths = [(page_size[0] - 48) / col_count] * col_count
-    tbl = Table(table_data, colWidths=col_widths, repeatRows=1)
-    tbl.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e3a8a")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("FONTSIZE", (0, 0), (-1, -1), 7.5),
-                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
-                ("PADDING", (0, 0), (-1, -1), 4),
-                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
-            ]
-        )
-    )
+    usable_width = page_size[0] - 48
+
+    # Weight Description wider and keep Date/Type/Ref compact
+    weights = []
+    num_cols = set()
+    for idx, h in enumerate(headers):
+        hl = h.lower()
+        if any(k in hl for k in ("debit", "credit", "balance", "amount", "running", "total", "held", "deducted", "expenses", "income", "billed", "collected", "due", "paid")):
+            weights.append(1.05)
+            num_cols.add(idx)
+        elif "description" in hl:
+            weights.append(2.4)
+        elif "date" in hl:
+            weights.append(0.95)
+        elif "type" in hl:
+            weights.append(0.85)
+        else:
+            weights.append(1.05)
+    weight_sum = sum(weights) or col_count
+    col_widths = [usable_width * (w / weight_sum) for w in weights]
+
+    hdr_cells = [
+        Paragraph(escape(h), ParagraphStyle("PdfHdrR", parent=header_style, alignment=(2 if i in num_cols else 0)))
+        for i, h in enumerate(headers)
+    ]
+    body_rows = []
+    for row in (rows or [["No records match the current filter."]]):
+        if len(row) != col_count:
+            body_rows.append([Paragraph(escape(str(c)), cell_style) for c in row])
+            continue
+        body_rows.append([
+            Paragraph(escape(str(c)), cell_num_style if i in num_cols else cell_style)
+            for i, c in enumerate(row)
+        ])
+
+    tbl = Table([hdr_cells] + body_rows, colWidths=col_widths, repeatRows=1)
+    style_cmds = [
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e3a8a")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
+        ("PADDING", (0, 0), (-1, -1), 4),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
+    ]
+    tbl.setStyle(TableStyle(style_cmds))
     story.append(tbl)
     doc.build(story)
     buf.seek(0)
