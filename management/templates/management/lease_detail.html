@@ -1,0 +1,148 @@
+{% extends "management/base.html" %}
+{% load humanize %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+    <div>
+      <h4 class="mb-0">
+        Lease &mdash; {{ lease.unit.property.name }} (Unit {{ lease.unit.unit_number }})
+      </h4>
+      <small class="text-muted">
+        Tenant: {{ lease.tenant.user.get_full_name|default:lease.tenant.user.username|default:lease.tenant }}
+      </small>
+    </div>
+    <div class="d-flex gap-2">
+      <a href="{% url 'management-leases' %}" class="btn btn-outline-secondary btn-sm">
+        &larr; Back to Leases
+      </a>
+    </div>
+  </div>
+
+  <!-- Summary Cards -->
+  <div class="row g-3 mb-4">
+    <div class="col-md-3">
+      <div class="card border-0 shadow-sm h-100">
+        <div class="card-body">
+          <div class="text-muted small">Status</div>
+          <div class="mt-1">
+            {% if lease.status == "ACTIVE" %}
+              <span class="badge bg-success fs-6">Active</span>
+            {% elif lease.status == "EXPIRED" %}
+              <span class="badge bg-secondary fs-6">Expired</span>
+            {% else %}
+              <span class="badge bg-danger fs-6">{{ lease.get_status_display|default:lease.status }}</span>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-3">
+      <div class="card border-0 shadow-sm h-100">
+        <div class="card-body">
+          <div class="text-muted small">Monthly Rent</div>
+          <div class="fs-5 fw-bold text-primary">
+            KES {{ lease.monthly_rent|default:0|floatformat:2|intcomma }}
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-3">
+      <div class="card border-0 shadow-sm h-100">
+        <div class="card-body">
+          <div class="text-muted small">Lease Start</div>
+          <div class="fs-6 fw-semibold">{{ lease.start_date|date:"d M Y"|default:"—" }}</div>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-3">
+      <div class="card border-0 shadow-sm h-100">
+        <div class="card-body">
+          <div class="text-muted small">Lease End</div>
+          <div class="fs-6 fw-semibold">{{ lease.end_date|date:"d M Y"|default:"Open-ended" }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tenant & Property Details -->
+  <div class="row g-3 mb-4">
+    <div class="col-md-6">
+      <div class="card border-0 shadow-sm h-100">
+        <div class="card-header bg-light fw-semibold">Tenant Details</div>
+        <div class="card-body">
+          <dl class="row mb-0">
+            <dt class="col-sm-4">Full Name</dt>
+            <dd class="col-sm-8">{{ lease.tenant.user.get_full_name|default:lease.tenant.user.username|default:"—" }}</dd>
+            <dt class="col-sm-4">Email</dt>
+            <dd class="col-sm-8">{{ lease.tenant.user.email|default:"—" }}</dd>
+            <dt class="col-sm-4">Phone</dt>
+            <dd class="col-sm-8">{{ lease.tenant.phone|default:"—" }}</dd>
+          </dl>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-6">
+      <div class="card border-0 shadow-sm h-100">
+        <div class="card-header bg-light fw-semibold">Property &amp; Unit Details</div>
+        <div class="card-body">
+          <dl class="row mb-0">
+            <dt class="col-sm-4">Property</dt>
+            <dd class="col-sm-8">{{ lease.unit.property.name }}</dd>
+            <dt class="col-sm-4">Unit</dt>
+            <dd class="col-sm-8">{{ lease.unit.unit_number }}</dd>
+            <dt class="col-sm-4">Billing Cycle</dt>
+            <dd class="col-sm-8">{{ lease.get_billing_cycle_display|default:"Monthly" }}</dd>
+          </dl>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Invoices Table -->
+  <div class="card border-0 shadow-sm">
+    <div class="card-header bg-light d-flex justify-content-between align-items-center">
+      <strong>Invoices for This Lease</strong>
+      <span class="badge bg-secondary">{{ invoices|length }}</span>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>Invoice #</th>
+            <th>Charge Type</th>
+            <th>Billing Month</th>
+            <th class="text-end">Total (KES)</th>
+            <th class="text-end">Paid (KES)</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for inv in invoices %}
+          <tr>
+            <td class="fw-semibold text-nowrap">{{ inv.invoice_number }}</td>
+            <td>{{ inv.get_charge_type_display|default:inv.charge_type }}</td>
+            <td class="text-nowrap">{{ inv.billing_month|date:"M Y"|default:"—" }}</td>
+            <td class="text-end text-nowrap">{{ inv.amount_due|default:inv.total_amount|default:0|floatformat:2|intcomma }}</td>
+            <td class="text-end text-nowrap">{{ inv.amount_paid|default:0|floatformat:2|intcomma }}</td>
+            <td>
+              {% if inv.status == "PAID" %}
+                <span class="badge bg-success">Paid</span>
+              {% elif inv.status == "PARTIAL" %}
+                <span class="badge bg-warning text-dark">Partial</span>
+              {% else %}
+                <span class="badge bg-secondary">{{ inv.get_status_display|default:inv.status }}</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="6" class="text-center text-muted py-4">No invoices recorded for this lease yet.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

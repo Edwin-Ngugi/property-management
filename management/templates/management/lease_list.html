@@ -94,7 +94,7 @@
               {{ lease.end_date|date:"Y-m-d"|default:"Open-ended" }}
             </td>
             <td class="text-end fw-semibold text-nowrap">
-              {{ lease.monthly_rent|default:lease.rent_amount|default:0|floatformat:2|intcomma }}
+              {{ lease.monthly_rent|default:0|floatformat:2|intcomma }}
             </td>
             <td>
               {% if lease.status == "ACTIVE" %}
