@@ -865,7 +865,7 @@ def management_payments(request):
 
     return render(
         request,
-        "management/payments.html",
+        "management/payment_list.html",
         {
             "payments": payments,
             "selected_status": status_filter,
