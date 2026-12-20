@@ -4434,7 +4434,7 @@ def invoice_list_view(request):
             "lease__tenant",
             "lease__tenant__user",
         )
-        .annotate(balance=balance_expr)
+        .annotate(annotated_balance=balance_expr)
     )
 
     selected_property_id = (request.GET.get("property") or "").strip()
@@ -4503,8 +4503,8 @@ def invoice_list_view(request):
         total_collected=Coalesce(Sum("amount_paid"), zero, output_field=decimal_field),
     )
     total_outstanding = (
-        filtered_qs.filter(balance__gt=Decimal("0.00"))
-        .aggregate(total=Coalesce(Sum("balance"), zero, output_field=decimal_field))["total"]
+        filtered_qs.filter(annotated_balance__gt=Decimal("0.00"))
+        .aggregate(total=Coalesce(Sum("annotated_balance"), zero, output_field=decimal_field))["total"]
     )
 
     paginator = Paginator(filtered_qs, 25)
