@@ -2800,6 +2800,10 @@ def property_statement_view(request):
     )
 
 
+import csv
+from django.http import HttpResponse
+
+
 @management_access_required
 def arrears_report_view(request):
     properties = get_accessible_properties(request).order_by("name")
@@ -2820,13 +2824,16 @@ def arrears_report_view(request):
     )
 
     selected_property_id = (request.GET.get("property") or "").strip()
+    selected_property = None
     selected_occupancy = (request.GET.get("occupancy") or "ALL").strip().upper()
     selected_aging = (request.GET.get("aging") or "ALL").strip().upper()
     search_query = (request.GET.get("search") or "").strip()
     export_format = _export_format(request)
 
     if selected_property_id.isdigit():
-        invoices_qs = invoices_qs.filter(lease__unit__property_id=int(selected_property_id))
+        selected_property = properties.filter(pk=int(selected_property_id)).first()
+        if selected_property:
+            invoices_qs = invoices_qs.filter(lease__unit__property=selected_property)
     if selected_occupancy == "VACATED":
         invoices_qs = invoices_qs.filter(
             Q(lease__tenant__occupancy_status=Tenant.OccupancyStatus.VACATED)
@@ -2865,13 +2872,13 @@ def arrears_report_view(request):
             bucket_key, bucket_label = "CURRENT", "Current (Not Due)"
             aging_summary["current"] += inv.remaining_balance
         elif days_overdue <= 30:
-            bucket_key, bucket_label = "1_30", f"{days_overdue}d (1–30 Days)"
+            bucket_key, bucket_label = "1_30", f"{days_overdue}d (1-30 Days)"
             aging_summary["days_1_30"] += inv.remaining_balance
         elif days_overdue <= 60:
-            bucket_key, bucket_label = "31_60", f"{days_overdue}d (31–60 Days)"
+            bucket_key, bucket_label = "31_60", f"{days_overdue}d (31-60 Days)"
             aging_summary["days_31_60"] += inv.remaining_balance
         elif days_overdue <= 90:
-            bucket_key, bucket_label = "61_90", f"{days_overdue}d (61–90 Days)"
+            bucket_key, bucket_label = "61_90", f"{days_overdue}d (61-90 Days)"
             aging_summary["days_61_90"] += inv.remaining_balance
         else:
             bucket_key, bucket_label = "90_PLUS", f"{days_overdue}d (90+ Days)"
@@ -2903,6 +2910,9 @@ def arrears_report_view(request):
             total_overdue += bal
         affected_tenant_ids.add(tenant_obj.pk)
 
+        unit_obj = inv.lease.unit if inv.lease else None
+        prop_obj = unit_obj.property if unit_obj else None
+
         arrears_rows.append({
             "invoice": inv,
             "invoice_ref": getattr(inv, "invoice_number", None) or f"INV-{inv.id}",
@@ -2911,8 +2921,9 @@ def arrears_report_view(request):
             "tenant_name": tenant_name,
             "tenant_phone": getattr(tenant_obj, "phone", "") or "—",
             "is_vacated": is_vacated,
-            "property_obj": inv.lease.unit.property,
-            "unit_number": inv.lease.unit.unit_number,
+            "property_obj": prop_obj,
+            "property_name": prop_obj.name if prop_obj else "—",
+            "unit_number": unit_obj.unit_number if unit_obj else "—",
             "billing_month": inv.billing_month,
             "due_date": due,
             "days_overdue": max(days_overdue, 0),
@@ -2923,13 +2934,41 @@ def arrears_report_view(request):
             "balance": bal,
         })
 
+    if export_format == "csv":
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = 'attachment; filename="arrears_aging_report.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Tenant", "Occupancy", "Phone", "Property", "Unit",
+            "Invoice #", "Type", "Billing Month", "Due Date",
+            "Aging", "Billed (KES)", "Paid (KES)", "Balance (KES)",
+        ])
+        for r in arrears_rows:
+            writer.writerow([
+                r["tenant_name"],
+                "Vacated" if r["is_vacated"] else "Active",
+                r["tenant_phone"],
+                r["property_name"],
+                r["unit_number"],
+                r["invoice_ref"],
+                r["charge_type_label"],
+                r["billing_month"].strftime("%Y-%m") if r["billing_month"] else "",
+                r["due_date"].strftime("%Y-%m-%d") if hasattr(r["due_date"], "strftime") else "",
+                r["bucket_label"],
+                f"{r['amount_due']:.2f}",
+                f"{r['amount_paid']:.2f}",
+                f"{r['balance']:.2f}",
+            ])
+        return response
+
     if export_format == "pdf":
+        prop_scope = selected_property.name if selected_property else "All Accessible Properties"
         headers = ["Tenant", "Phone", "Property", "Unit", "Invoice #", "Type", "Due Date", "Aging", "Due", "Paid", "Balance"]
         pdf_rows = [
             [
                 r["tenant_name"] + (" (Vacated)" if r["is_vacated"] else ""),
                 r["tenant_phone"],
-                r["property_obj"].name if r["property_obj"] else "—",
+                r["property_name"],
                 r["unit_number"],
                 r["invoice_ref"],
                 r["charge_type_label"],
@@ -2945,10 +2984,12 @@ def arrears_report_view(request):
             request,
             filename="arrears_aging_report.pdf",
             title="Arrears & Aging Report",
-            subtitle=f"As of {today.strftime('%d %b %Y')} | Aging Filter: {selected_aging} | Occupancy: {selected_occupancy}",
+            subtitle=f"As of {today.strftime('%d %b %Y')} | Property: {prop_scope} | Aging: {selected_aging} | Occupancy: {selected_occupancy}",
             template_name="management/pdf/arrears_report_pdf.html",
             context={
                 "today": today,
+                "selected_property": selected_property,
+                "property_name": prop_scope if selected_property else None,
                 "selected_occupancy": selected_occupancy,
                 "selected_aging": selected_aging,
                 "arrears_rows": arrears_rows,
@@ -2970,6 +3011,7 @@ def arrears_report_view(request):
         "management/reports/arrears_report.html",
         {
             "properties": properties,
+            "selected_property": selected_property,
             "selected_property_id": selected_property_id,
             "selected_occupancy": selected_occupancy,
             "selected_aging": selected_aging,
