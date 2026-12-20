@@ -46,7 +46,7 @@
 <div class="container-fluid py-4">
     <div class="row justify-content-center">
         <div class="col-lg-8 col-xl-6">
-            
+
             <!-- Navigation link -->
             <div class="mb-3">
                 <a href="{% url 'management-invoices-list' %}" class="text-decoration-none text-muted fw-semibold">
@@ -58,7 +58,7 @@
             <div class="card border-0 shadow-sm invoice-card">
                 <div class="card-header bg-white py-3 border-bottom">
                     <h5 class="card-title mb-0 fw-bold text-dark">Create Individual Invoice</h5>
-                    <p class="text-muted small mb-0">Issue a custom or ad-hoc invoice for a specific active tenant lease.</p>
+                    <p class="text-muted small mb-0">Issue a rent or utility invoice for a specific active tenant lease.</p>
                 </div>
                 <div class="card-body p-4">
                     {% if form.errors %}
@@ -68,8 +68,48 @@
                         </div>
                     {% endif %}
 
+                    {% with current_category=form.invoice_category.value|default:request.GET.category|default:"RENT" %}
                     <form method="post" id="singleInvoiceForm" novalidate>
                         {% csrf_token %}
+
+                        <!-- Invoice Category: Rent vs Utility -->
+                        <div class="mb-3">
+                            <label class="form-label d-block">
+                                Invoice Category <span class="text-danger">*</span>
+                            </label>
+                            <div class="btn-group w-100" role="group" aria-label="Invoice category">
+                                <input type="radio" class="btn-check" name="invoice_category" id="singleCatRent" value="RENT"
+                                       {% if current_category != "UTILITY" %}checked{% endif %}>
+                                <label class="btn btn-outline-primary" for="singleCatRent">
+                                    <i class="bi bi-house-door me-1"></i> Rent Invoice
+                                </label>
+
+                                <input type="radio" class="btn-check" name="invoice_category" id="singleCatUtility" value="UTILITY"
+                                       {% if current_category == "UTILITY" %}checked{% endif %}>
+                                <label class="btn btn-outline-info" for="singleCatUtility">
+                                    <i class="bi bi-droplet me-1"></i> Utility Invoice
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Charge Type (shown/emphasized for Utility, optional for Rent) -->
+                        <div class="mb-3" id="chargeTypeWrapper">
+                            <label for="id_charge_type" class="form-label">
+                                Charge Type <span class="text-danger">*</span>
+                            </label>
+                            {% if form.charge_type %}
+                                {{ form.charge_type }}
+                            {% else %}
+                                <select name="charge_type" id="id_charge_type" class="form-select">
+                                    <option value="RENT" {% if request.GET.charge_type == "RENT" or not request.GET.charge_type %}selected{% endif %}>Rent</option>
+                                    <option value="WATER" {% if request.GET.charge_type == "WATER" %}selected{% endif %}>Water</option>
+                                    <option value="ELECTRICITY" {% if request.GET.charge_type == "ELECTRICITY" %}selected{% endif %}>Electricity</option>
+                                    <option value="GARBAGE" {% if request.GET.charge_type == "GARBAGE" %}selected{% endif %}>Garbage</option>
+                                    <option value="INTERNET" {% if request.GET.charge_type == "INTERNET" %}selected{% endif %}>Internet</option>
+                                    <option value="DEPOSIT" {% if request.GET.charge_type == "DEPOSIT" %}selected{% endif %}>Deposit</option>
+                                </select>
+                            {% endif %}
+                        </div>
 
                         <!-- Lease Dropdown -->
                         <div class="mb-3">
@@ -80,6 +120,27 @@
                             {% if form.lease.help_text %}
                                 <div class="form-text text-muted small mt-1">{{ form.lease.help_text }}</div>
                             {% endif %}
+                        </div>
+
+                        <!-- Meter Readings (Utility Invoices) -->
+                        <div id="utilityMeterFields" class="border rounded-3 bg-light p-3 mb-3" style="display: none;">
+                            <div class="row g-3">
+                                <div class="col-md-4">
+                                    <label for="id_previous_reading" class="form-label">Previous Reading</label>
+                                    <input type="number" step="0.01" min="0" name="previous_reading" id="id_previous_reading"
+                                           value="{{ form.previous_reading.value|default:'' }}" class="form-control" placeholder="0.00">
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="id_current_reading" class="form-label">Current Reading</label>
+                                    <input type="number" step="0.01" min="0" name="current_reading" id="id_current_reading"
+                                           value="{{ form.current_reading.value|default:'' }}" class="form-control" placeholder="0.00">
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="id_units_consumed" class="form-label">Units Consumed</label>
+                                    <input type="number" step="0.01" min="0" name="units_consumed" id="id_units_consumed"
+                                           value="{{ form.units_consumed.value|default:'' }}" class="form-control" placeholder="Auto / manual">
+                                </div>
+                            </div>
                         </div>
 
                         <!-- Dates Row -->
@@ -122,6 +183,7 @@
                             </button>
                         </div>
                     </form>
+                    {% endwith %}
                 </div>
             </div>
         </div>
@@ -134,19 +196,51 @@
     document.addEventListener("DOMContentLoaded", function () {
         const form = document.getElementById("singleInvoiceForm");
 
-        // Force Bootstrap styling on raw Django rendered form fields
         form.querySelectorAll("select").forEach(el => el.classList.add("form-select"));
         form.querySelectorAll("input[type='text'], input[type='number'], input[type='date']").forEach(el => el.classList.add("form-control"));
 
         const billingMonthInput = document.getElementById("{{ form.billing_month.id_for_label }}");
         const dueDateInput = document.getElementById("{{ form.due_date.id_for_label }}");
+        const categoryRadios = form.querySelectorAll("input[name='invoice_category']");
+        const chargeTypeSelect = document.getElementById("id_charge_type");
+        const utilityMeterFields = document.getElementById("utilityMeterFields");
+        const prevInput = document.getElementById("id_previous_reading");
+        const currInput = document.getElementById("id_current_reading");
+        const unitsInput = document.getElementById("id_units_consumed");
 
-        // Set default date if empty
+        function syncSingleCategoryUI() {
+            const selected = form.querySelector("input[name='invoice_category']:checked");
+            const isUtility = selected && selected.value === "UTILITY";
+
+            utilityMeterFields.style.display = isUtility ? "block" : "none";
+
+            if (chargeTypeSelect) {
+                if (!isUtility && chargeTypeSelect.value !== "RENT" && chargeTypeSelect.value !== "DEPOSIT") {
+                    chargeTypeSelect.value = "RENT";
+                } else if (isUtility && (chargeTypeSelect.value === "RENT" || chargeTypeSelect.value === "DEPOSIT")) {
+                    chargeTypeSelect.value = "WATER";
+                }
+            }
+        }
+
+        function syncUnitsFromReadings() {
+            if (!prevInput || !currInput || !unitsInput) return;
+            const prev = parseFloat(prevInput.value);
+            const curr = parseFloat(currInput.value);
+            if (!Number.isNaN(prev) && !Number.isNaN(curr) && curr >= prev) {
+                unitsInput.value = (curr - prev).toFixed(2);
+            }
+        }
+
+        categoryRadios.forEach(radio => radio.addEventListener("change", syncSingleCategoryUI));
+        if (prevInput) prevInput.addEventListener("input", syncUnitsFromReadings);
+        if (currInput) currInput.addEventListener("input", syncUnitsFromReadings);
+        syncSingleCategoryUI();
+
         if (billingMonthInput && !billingMonthInput.value) {
             billingMonthInput.value = new Date().toISOString().split("T")[0];
         }
 
-        // Auto calculate due date 7 days ahead
         if (billingMonthInput && dueDateInput) {
             billingMonthInput.addEventListener("change", function () {
                 if (this.value) {
@@ -157,7 +251,6 @@
             });
         }
 
-        // Form submission check
         form.addEventListener("submit", function (e) {
             let isValid = true;
             const requiredFields = form.querySelectorAll("[required]");

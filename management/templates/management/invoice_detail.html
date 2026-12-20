@@ -2,7 +2,7 @@
 
 {% block title %}Invoice #{{ invoice.invoice_number|default:invoice.id }} - Makazi Pro{% endblock %}
 
-{% block content %}
+{% block extra_css %}
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
 
@@ -17,23 +17,23 @@
             margin: 1.2cm;
         }
 
-        body, html { 
-            background-color: #fff !important; 
-            margin: 0 !important; 
-            padding: 0 !important; 
-            font-size: 11pt; 
+        body, html {
+            background-color: #fff !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            font-size: 11pt;
             color: #000 !important;
         }
 
         /* Hide all UI layout elements */
-        .no-print, 
-        nav, 
-        aside, 
-        .sidebar, 
-        header, 
+        .no-print,
+        nav,
+        aside,
+        .sidebar,
+        header,
         footer,
-        #sidebarMenu { 
-            display: none !important; 
+        #sidebarMenu {
+            display: none !important;
         }
 
         /* Expand containers to fill page width */
@@ -45,9 +45,9 @@
             flex: 0 0 100% !important;
         }
 
-        .card { 
-            border: none !important; 
-            box-shadow: none !important; 
+        .card {
+            border: none !important;
+            box-shadow: none !important;
             padding: 0 !important;
         }
 
@@ -71,18 +71,28 @@
         }
     }
 </style>
+{% endblock %}
 
+{% block content %}
 <div class="container-fluid py-4">
     <!-- Navigation & Action Header -->
     <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2 no-print">
         <a href="{% url 'management-invoices-list' %}" class="btn btn-outline-secondary btn-sm">
             <i class="bi bi-arrow-left me-1"></i> Back to Invoices
         </a>
-        <div class="d-flex gap-2">
+        <div class="d-flex gap-2 flex-wrap">
             {% if invoice.charge_type == 'WATER' and invoice.lease.unit.property.water_billing_mode == 'SEPARATE_METERED' %}
                 <a href="{% url 'property-water-readings' invoice.lease.unit.property.pk %}?billing_month={{ invoice.billing_month|date:'Y-m-d' }}&due_date={{ invoice.due_date|date:'Y-m-d' }}" class="btn btn-outline-primary btn-sm">
                     <i class="bi bi-droplet me-1"></i> Meter Sheet
                 </a>
+            {% endif %}
+            {% if invoice.status == 'PAID' or invoice.status == 'PARTIAL' or invoice.status == 'PARTIALLY_PAID' %}
+                <form method="post" action="{% url 'send-receipt' invoice.id %}" class="d-inline">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-outline-success btn-sm">
+                        <i class="bi bi-envelope-check me-1"></i> Send Receipt
+                    </button>
+                </form>
             {% endif %}
             <button onclick="window.print()" class="btn btn-outline-dark btn-sm">
                 <i class="bi bi-printer me-1"></i> Print / Export PDF
@@ -97,12 +107,12 @@
                 <div class="card-header bg-white p-4 border-bottom">
                     <div class="row align-items-center g-3">
                         <div class="col-md-6">
-                            <h3 class="fw-bold text-primary mb-1">{{ invoice.company.name|default:"PropertyPro" }}</h3>
+                            <h3 class="fw-bold text-primary mb-1">{{ invoice.company.name|default:"Makazi Pro" }}</h3>
                             <p class="text-muted small mb-0">{{ invoice.lease.unit.property.name }}</p>
                         </div>
                         <div class="col-md-6 text-md-end">
                             <h4 class="fw-bold text-dark mb-1">INVOICE</h4>
-                            <span class="text-secondary fw-semibold">{{ invoice.invoice_number }}</span>
+                            <span class="text-secondary fw-semibold">{{ invoice.invoice_number|default:invoice.id }}</span>
                             <div class="mt-2 d-flex justify-content-md-end align-items-center gap-2 flex-wrap">
                                 {% if invoice.charge_type %}
                                     <span class="badge bg-info-subtle text-info-emphasis border border-info rounded-pill status-badge-lg">
@@ -111,12 +121,14 @@
                                 {% endif %}
                                 {% if invoice.status == 'PAID' %}
                                     <span class="badge bg-success-subtle text-success border border-success rounded-pill status-badge-lg">Paid</span>
-                                {% elif invoice.status == 'PARTIAL' %}
-                                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning rounded-pill status-badge-lg">Partial</span>
+                                {% elif invoice.status == 'PARTIAL' or invoice.status == 'PARTIALLY_PAID' %}
+                                    <span class="badge bg-info-subtle text-info-emphasis border border-info rounded-pill status-badge-lg">Partially Paid</span>
                                 {% elif invoice.status == 'OVERDUE' %}
                                     <span class="badge bg-danger-subtle text-danger border border-danger rounded-pill status-badge-lg">Overdue</span>
+                                {% elif invoice.status == 'CANCELLED' %}
+                                    <span class="badge bg-secondary-subtle text-secondary border border-secondary rounded-pill status-badge-lg">Cancelled</span>
                                 {% else %}
-                                    <span class="badge bg-secondary-subtle text-secondary border border-secondary rounded-pill status-badge-lg">Unpaid</span>
+                                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning rounded-pill status-badge-lg">Unpaid</span>
                                 {% endif %}
                             </div>
                         </div>
@@ -129,7 +141,13 @@
                         <div class="col-sm-6 col-md-4">
                             <h6 class="text-uppercase text-muted fw-bold small mb-2">Billed To</h6>
                             <p class="fw-bold text-dark mb-1">
-                                {% if invoice.lease.tenant.user.get_full_name %}{{ invoice.lease.tenant.user.get_full_name }}{% else %}{{ invoice.lease.tenant }}{% endif %}
+                                {% if invoice.lease.tenant and invoice.lease.tenant.user and invoice.lease.tenant.user.get_full_name %}
+                                    {{ invoice.lease.tenant.user.get_full_name }}
+                                {% elif invoice.lease.tenant and invoice.lease.tenant.user %}
+                                    {{ invoice.lease.tenant.user.username }}
+                                {% else %}
+                                    {{ invoice.lease.tenant|default:"N/A" }}
+                                {% endif %}
                             </p>
                             <p class="text-muted small mb-1"><i class="bi bi-envelope me-1"></i> {{ invoice.lease.tenant.user.email|default:"N/A" }}</p>
                             <p class="text-muted small mb-0"><i class="bi bi-telephone me-1"></i> {{ invoice.lease.tenant.phone|default:"N/A" }}</p>
@@ -144,8 +162,8 @@
 
                         <div class="col-sm-12 col-md-4">
                             <h6 class="text-uppercase text-muted fw-bold small mb-2">Invoice Dates</h6>
-                            <p class="text-muted small mb-1">Billing Date: <strong class="text-dark">{{ invoice.billing_month|date:"d M Y" }}</strong></p>
-                            <p class="text-muted small mb-1">Due Date: <strong class="text-dark">{{ invoice.due_date|date:"d M Y" }}</strong></p>
+                            <p class="text-muted small mb-1">Billing Date: <strong class="text-dark">{{ invoice.billing_month|date:"d M Y"|default:"N/A" }}</strong></p>
+                            <p class="text-muted small mb-1">Due Date: <strong class="text-dark">{{ invoice.due_date|date:"d M Y"|default:"N/A" }}</strong></p>
                             <p class="text-muted small mb-0">Created: <span class="text-dark">{{ invoice.created_at|date:"d M Y, H:i"|default:"N/A" }}</span></p>
                         </div>
                     </div>
@@ -175,7 +193,7 @@
                                             <div class="text-muted small">Unit {{ invoice.lease.unit.unit_number }} occupancy fee</div>
                                         {% endif %}
                                     </td>
-                                    <td>{{ invoice.billing_month|date:"F Y" }}</td>
+                                    <td>{{ invoice.billing_month|date:"F Y"|default:"—" }}</td>
                                     {% if invoice.charge_type == 'WATER' or invoice.units_consumed is not None or invoice.current_reading is not None %}
                                         <td class="text-end small">
                                             {% if invoice.units_consumed is not None %}
@@ -211,7 +229,7 @@
                                 <hr class="my-2">
                                 <div class="d-flex justify-content-between">
                                     <span class="fw-bold text-dark">Balance Due:</span>
-                                    <span class="fw-bold text-danger">KSh {{ invoice.balance|floatformat:2 }}</span>
+                                    <span class="fw-bold text-danger">KSh {{ invoice.balance|default:"0.00"|floatformat:2 }}</span>
                                 </div>
                             </div>
                         </div>

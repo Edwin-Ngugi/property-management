@@ -4398,3 +4398,144 @@ def management_utilities_view(request):
             "active_nav": "utilities",
         },
     )
+
+@management_access_required
+def invoice_list_view(request):
+    """
+    Central overview for all invoices (Rent, Water, Electricity, Deposit, etc.).
+    Supports filtering by property, charge type, billing month, status (including
+    Paid, Partially Paid, Unpaid, Overdue, and combined Open), and search query.
+    """
+    properties = get_accessible_properties(request).order_by("name")
+    today = timezone.localdate()
+
+    charge_type_choices = list(RentInvoice.ChargeType.choices)
+    status_choices = list(RentInvoice.Status.choices)
+    valid_charge_types = {code for code, _ in charge_type_choices}
+    valid_statuses = {code for code, _ in status_choices}
+
+    decimal_field = DecimalField(max_digits=12, decimal_places=2)
+    zero = Value(Decimal("0.00"))
+
+    balance_expr = ExpressionWrapper(
+        F("amount_due") - Coalesce(F("amount_paid"), zero, output_field=decimal_field),
+        output_field=decimal_field,
+    )
+
+    base_qs = (
+        RentInvoice.objects.filter(lease__unit__property__in=properties)
+        .select_related(
+            "lease",
+            "lease__unit",
+            "lease__unit__property",
+            "lease__tenant",
+            "lease__tenant__user",
+        )
+        .annotate(balance=balance_expr)
+    )
+
+    selected_property_id = (request.GET.get("property") or "").strip()
+    selected_charge_type = (request.GET.get("charge_type") or "ALL").strip().upper()
+    selected_status = (request.GET.get("status") or "ALL").strip().upper()
+    raw_month = (request.GET.get("billing_month") or "").strip()
+    search_query = (request.GET.get("search") or "").strip()
+
+    selected_property = None
+    if selected_property_id.isdigit():
+        selected_property = properties.filter(pk=int(selected_property_id)).first()
+        if selected_property:
+            base_qs = base_qs.filter(lease__unit__property=selected_property)
+
+    if selected_charge_type in valid_charge_types:
+        base_qs = base_qs.filter(charge_type=selected_charge_type)
+
+    billing_month_value = ""
+    if raw_month:
+        parsed_month = _parse_billing_month(raw_month)
+        if parsed_month:
+            base_qs = base_qs.filter(billing_month=parsed_month)
+            billing_month_value = parsed_month.strftime("%Y-%m")
+
+    if search_query:
+        base_qs = base_qs.filter(
+            Q(invoice_number__icontains=search_query)
+            | Q(lease__unit__unit_number__icontains=search_query)
+            | Q(lease__unit__property__name__icontains=search_query)
+            | Q(lease__tenant__user__first_name__icontains=search_query)
+            | Q(lease__tenant__user__last_name__icontains=search_query)
+            | Q(lease__tenant__user__username__icontains=search_query)
+        )
+
+    # Compute status counts before applying the status filter so pills show full context
+    raw_counts = dict(
+        base_qs.values("status").annotate(count=Count("id")).values_list("status", "count")
+    )
+    status_counts = Counter(raw_counts)
+
+    open_statuses = [
+        code for code in ("UNPAID", "PARTIAL", "PARTIALLY_PAID", "OVERDUE") if code in valid_statuses
+    ]
+    open_count = sum(status_counts.get(code, 0) for code in open_statuses)
+    partial_count = sum(
+        status_counts.get(code, 0) for code in ("PARTIAL", "PARTIALLY_PAID") if code in valid_statuses
+    )
+
+    filtered_qs = base_qs
+    if selected_status == "OPEN":
+        if open_statuses:
+            filtered_qs = filtered_qs.filter(status__in=open_statuses)
+    elif selected_status == "PARTIAL_ANY":
+        partial_codes = [c for c in ("PARTIAL", "PARTIALLY_PAID") if c in valid_statuses]
+        if partial_codes:
+            filtered_qs = filtered_qs.filter(status__in=partial_codes)
+    elif selected_status in valid_statuses:
+        filtered_qs = filtered_qs.filter(status=selected_status)
+    else:
+        selected_status = "ALL"
+
+    filtered_qs = filtered_qs.order_by("-billing_month", "-created_at", "-id")
+
+    totals = filtered_qs.aggregate(
+        total_billed=Coalesce(Sum("amount_due"), zero, output_field=decimal_field),
+        total_collected=Coalesce(Sum("amount_paid"), zero, output_field=decimal_field),
+    )
+    total_outstanding = (
+        filtered_qs.filter(balance__gt=Decimal("0.00"))
+        .aggregate(total=Coalesce(Sum("balance"), zero, output_field=decimal_field))["total"]
+    )
+
+    paginator = Paginator(filtered_qs, 25)
+    page_obj = paginator.get_page(request.GET.get("page"))
+
+    query_params = request.GET.copy()
+    query_params.pop("page", None)
+    pagination_query = query_params.urlencode()
+
+    return render(
+        request,
+        "management/invoice_list.html",
+        {
+            "invoices": page_obj.object_list,
+            "page_obj": page_obj,
+            "paginator": paginator,
+            "pagination_query": pagination_query,
+            "total_count": paginator.count,
+            "properties": properties,
+            "charge_type_choices": charge_type_choices,
+            "status_choices": status_choices,
+            "selected_property": selected_property,
+            "selected_property_id": selected_property_id,
+            "selected_charge_type": selected_charge_type,
+            "selected_status": selected_status,
+            "billing_month_value": billing_month_value,
+            "search_query": search_query,
+            "status_counts": status_counts,
+            "open_count": open_count,
+            "partial_count": partial_count,
+            "total_billed": totals["total_billed"],
+            "total_collected": totals["total_collected"],
+            "total_outstanding": total_outstanding,
+            "today": today,
+            "active_nav": "invoices",
+        },
+    )    

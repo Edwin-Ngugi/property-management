@@ -1,268 +1,432 @@
 {% extends "management/base.html" %}
+{% load static %}
 
-{% block title %}Invoice Management - Makazi Pro{% endblock %}
+{% block title %}Invoices | Makazi Pro{% endblock %}
 
-{% block content %}
-<!-- Bootstrap 5 & Icons Fallback Import -->
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
-
+{% block extra_css %}
 <style>
-    .invoice-card {
-        border-radius: 0.75rem;
+    .invoices-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 1rem;
+        flex-wrap: wrap;
+        margin-bottom: 1.25rem;
     }
-    .table > :not(caption) > * > * {
-        padding: 0.85rem 0.75rem;
+
+    .invoices-header h1 {
+        font-size: clamp(1.25rem, 1.8vw, 1.6rem);
+        font-weight: 700;
+        color: #0f172a;
+        margin: 0 0 0.25rem;
     }
-    .status-badge {
+
+    .invoices-header p {
+        font-size: 0.9rem;
+        color: #64748b;
+        margin: 0;
+    }
+
+    .invoices-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        flex-wrap: wrap;
+    }
+
+    .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 1rem;
+        margin-bottom: 1.25rem;
+    }
+
+    .kpi-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 1rem 1.15rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+    }
+
+    .kpi-label {
+        font-size: 0.78rem;
         font-weight: 600;
-        font-size: 0.75rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #64748b;
     }
-    .filter-control {
-        min-width: 160px;
+
+    .kpi-value {
+        font-size: 1.35rem;
+        font-weight: 700;
+        color: #0f172a;
+    }
+
+    .kpi-value.is-success { color: #0f766e; }
+    .kpi-value.is-danger { color: #dc2626; }
+    .kpi-value.is-primary { color: #2563eb; }
+
+    .status-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        margin-bottom: 1rem;
+    }
+
+    .filter-card,
+    .table-card {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        margin-bottom: 1.25rem;
+    }
+
+    .filter-card {
+        padding: 1rem 1.15rem;
+    }
+
+    .filter-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+        gap: 0.75rem;
+        align-items: end;
+    }
+
+    .filter-group label {
+        display: block;
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: #475569;
+        margin-bottom: 0.3rem;
+    }
+
+    .table-card-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0.9rem 1.15rem;
+        border-bottom: 1px solid #e2e8f0;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+    }
+
+    .table-card-header h2 {
+        font-size: 1rem;
+        font-weight: 700;
+        color: #0f172a;
+        margin: 0;
+    }
+
+    .charge-pill {
+        display: inline-block;
+        padding: 0.2rem 0.55rem;
+        font-size: 0.75rem;
+        font-weight: 600;
+        border-radius: 999px;
+        background: #eff6ff;
+        color: #1d4ed8;
+        white-space: nowrap;
+    }
+
+    .charge-pill.water {
+        background: #ccfbf1;
+        color: #0f766e;
+    }
+
+    .charge-pill.rent {
+        background: #f1f5f9;
+        color: #0f172a;
+    }
+
+    .status-badge {
+        display: inline-block;
+        padding: 0.22rem 0.6rem;
+        font-size: 0.75rem;
+        font-weight: 600;
+        border-radius: 999px;
+        white-space: nowrap;
+    }
+
+    .status-paid { background: #dcfce7; color: #166534; }
+    .status-unpaid { background: #fef3c7; color: #92400e; }
+    .status-partial,
+    .status-partially_paid { background: #e0f2fe; color: #075985; }
+    .status-overdue { background: #fee2e2; color: #991b1b; }
+    .status-cancelled { background: #f1f5f9; color: #475569; }
+
+    .invoices-table th {
+        font-size: 0.76rem;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: #475569;
+        background: #f8fafc;
+        white-space: nowrap;
+    }
+
+    .invoices-table td {
+        font-size: 0.87rem;
+        vertical-align: middle;
+    }
+
+    .num-col {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+    }
+
+    .pagination-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0.75rem 1.15rem;
+        border-top: 1px solid #e2e8f0;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        font-size: 0.85rem;
+    }
+
+    @media (max-width: 991.98px) {
+        .kpi-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+
+    @media (max-width: 575.98px) {
+        .kpi-grid {
+            grid-template-columns: 1fr;
+        }
     }
 </style>
+{% endblock %}
 
-<div class="container-fluid py-4">
-    <!-- Header Section -->
-    <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
-        <div>
-            {% if property %}
-                <a href="{% url 'property_detail' property.pk %}" class="btn btn-outline-secondary btn-sm mb-2">
-                    <i class="bi bi-arrow-left me-1"></i> Back to {{ property.name }}
-                </a>
-            {% endif %}
-            <h2 class="h3 font-weight-bold text-dark mb-1">Invoices &amp; Billing</h2>
-            <p class="text-muted mb-0">Manage rent invoices, issue ad-hoc bills, and process bulk monthly billing.</p>
-        </div>
-        <div class="d-flex gap-2">
-            <a href="{% url 'management-create-invoice' %}{% if property %}?property={{ property.pk }}{% endif %}" class="btn btn-outline-primary d-inline-flex align-items-center gap-2">
-                <i class="bi bi-plus-circle"></i> Create Single Invoice
-            </a>
-            <a href="{% url 'management-generate-bulk-invoices' %}{% if property %}?property={{ property.pk }}{% endif %}" class="btn btn-primary d-inline-flex align-items-center gap-2">
-                <i class="bi bi-lightning-charge"></i> Generate Monthly Invoices (Bulk)
-            </a>
-        </div>
+{% block content %}
+<div class="invoices-header">
+    <div>
+        <h1>Invoices</h1>
+        <p>Manage rent, deposit, and utility invoices across your properties.</p>
     </div>
 
-    <!-- Messages Banner -->
-    {% if messages %}
-        {% for message in messages %}
-            <div class="alert alert-{{ message.tags }} alert-dismissible fade show shadow-sm mb-4" role="alert">
-                {{ message }}
-                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-            </div>
-        {% endfor %}
-    {% endif %}
-
-    <!-- Invoices Table Card -->
-    <div class="card border-0 shadow-sm invoice-card overflow-hidden">
-        <div class="card-header bg-white py-3 border-bottom">
-            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-                <div class="d-flex align-items-center gap-2">
-                    <h5 class="card-title mb-0 font-weight-bold text-dark">Invoice Records</h5>
-                    <span class="badge bg-light text-dark px-3 py-2 border rounded-pill" id="invoiceCountBadge">{{ invoices|length }} Total</span>
-                </div>
-                <div>
-                    <input type="text" id="invoiceSearchInput" class="form-control form-control-sm" style="max-width: 280px;" placeholder="Search tenant, unit, invoice ID...">
-                </div>
-            </div>
-
-            <!-- Filter Controls Toolbar -->
-            <div class="row g-2 align-items-center pt-2 border-top">
-                <div class="col-auto text-muted small fw-semibold">
-                    <i class="bi bi-funnel-fill me-1 text-primary"></i> Filter By:
-                </div>
-                <div class="col-auto">
-                    <select id="filterStatus" class="form-select form-select-sm filter-control">
-                        <option value="">All Statuses</option>
-                        <option value="Paid">Paid</option>
-                        <option value="Partial">Partial</option>
-                        <option value="Unpaid">Unpaid</option>
-                        <option value="Overdue">Overdue</option>
-                    </select>
-                </div>
-                <div class="col-auto">
-                    <select id="filterProperty" class="form-select form-select-sm filter-control" data-selected-property="{% if property %}{{ property.name }}{% endif %}">
-                        <option value="">All Properties</option>
-                        {% for p in properties %}
-                            <option value="{{ p.name }}" {% if property and property.pk == p.pk %}selected{% endif %}>{{ p.name }}</option>
-                        {% endfor %}
-                        {% for invoice in invoices %}
-                            <option value="{{ invoice.lease.unit.property.name }}">{{ invoice.lease.unit.property.name }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div class="col-auto">
-                    <select id="filterMonth" class="form-select form-select-sm filter-control">
-                        <option value="">All Billing Months</option>
-                        {% for invoice in invoices %}
-                            <option value="{{ invoice.billing_month|date:'M Y' }}">{{ invoice.billing_month|date:'M Y' }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div class="col-auto">
-                    <button type="button" id="resetFiltersBtn" class="btn btn-sm btn-link text-decoration-none text-muted">
-                        <i class="bi bi-x-circle me-1"></i> Reset
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0" id="invoicesTable">
-                <thead class="table-light">
-                    <tr>
-                        <th class="ps-4">Invoice ID</th>
-                        <th>Tenant</th>
-                        <th>Unit</th>
-                        <th>Property</th>
-                        <th>Billing Month</th>
-                        <th>Due Date</th>
-                        <th>Amount Due</th>
-                        <th>Amount Paid</th>
-                        <th>Status</th>
-                        <th class="text-end pe-4">Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for invoice in invoices %}
-                    <tr class="invoice-row" 
-                        data-status="{% if invoice.status == 'PAID' or invoice.status == 'COMPLETED' %}Paid{% elif invoice.status == 'PARTIAL' %}Partial{% elif invoice.status == 'OVERDUE' %}Overdue{% else %}Unpaid{% endif %}"
-                        data-property="{{ invoice.lease.unit.property.name }}"
-                        data-month="{{ invoice.billing_month|date:'M Y' }}">
-                        
-                        <td class="ps-4 fw-bold text-secondary">#INV-{{ invoice.id }}</td>
-                        <td class="fw-semibold text-dark">
-                            {% if invoice.lease.tenant.get_full_name %}
-                                {{ invoice.lease.tenant.get_full_name }}
-                            {% else %}
-                                {{ invoice.lease.tenant }}
-                            {% endif %}
-                        </td>
-                        <td><span class="badge bg-light text-primary border">{{ invoice.lease.unit.unit_number }}</span></td>
-                        <td class="cell-property">
-                            <a href="{% url 'property_detail' invoice.lease.unit.property.pk %}" class="text-decoration-none fw-semibold text-primary">
-                                {{ invoice.lease.unit.property.name }}
-                            </a>
-                        </td>
-                        <td class="cell-month">{{ invoice.billing_month|date:"M Y" }}</td>
-                        <td>{{ invoice.due_date|date:"d M Y" }}</td>
-                        <td class="fw-bold text-dark">KSh {{ invoice.amount_due|floatformat:2 }}</td>
-                        <td class="text-success fw-medium">KSh {{ invoice.amount_paid|default:"0.00"|floatformat:2 }}</td>
-                        <td>
-                            {% if invoice.status == 'PAID' or invoice.status == 'COMPLETED' %}
-                                <span class="badge bg-success-subtle text-success border border-success px-2 py-1 status-badge">Paid</span>
-                            {% elif invoice.status == 'PARTIAL' %}
-                                <span class="badge bg-warning-subtle text-warning-emphasis border border-warning px-2 py-1 status-badge">Partial</span>
-                            {% elif invoice.status == 'OVERDUE' %}
-                                <span class="badge bg-danger-subtle text-danger border border-danger px-2 py-1 status-badge">Overdue</span>
-                            {% else %}
-                                <span class="badge bg-secondary-subtle text-secondary border border-secondary px-2 py-1 status-badge">Unpaid</span>
-                            {% endif %}
-                        </td>
-                        <td class="text-end pe-4">
-                            <a href="{% url 'management-invoice-detail' invoice.pk %}?property={{ property.pk|default:invoice.lease.unit.property.pk }}" class="btn btn-sm btn-outline-secondary" title="View Details">
-                                <i class="bi bi-eye"></i> View
-                            </a>
-                        </td>
-                    </tr>
-                    {% empty %}
-                    <tr id="noRecordsRow">
-                        <td colspan="10" class="text-center py-5 text-muted">
-                            <i class="bi bi-receipt display-6 d-block mb-3 text-secondary"></i>
-                            <p class="mb-1 fs-5 font-weight-medium">No invoices found</p>
-                            <p class="text-muted small mb-0">Use the buttons above to generate single or bulk rent invoices.</p>
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
+    <div class="invoices-actions">
+        <a href="{% url 'management-utilities' %}{% if selected_property %}?property={{ selected_property.pk }}{% endif %}" class="btn btn-outline-secondary btn-sm">
+            💧 Utilities
+        </a>
+        <a href="{% url 'management-generate-bulk-invoices' %}{% if selected_property %}?property={{ selected_property.pk }}{% endif %}" class="btn btn-outline-primary btn-sm">
+            Bulk Generate
+        </a>
+        <a href="{% url 'management-create-invoice' %}{% if selected_property %}?property={{ selected_property.pk }}{% endif %}" class="btn btn-primary btn-sm">
+            + Create Invoice
+        </a>
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/bootstrap.bundle.min.js"></script>
-<script>
-    document.addEventListener("DOMContentLoaded", function () {
-        const searchInput = document.getElementById("invoiceSearchInput");
-        const filterStatus = document.getElementById("filterStatus");
-        const filterProperty = document.getElementById("filterProperty");
-        const filterMonth = document.getElementById("filterMonth");
-        const resetBtn = document.getElementById("resetFiltersBtn");
-        const countBadge = document.getElementById("invoiceCountBadge");
-        const tableRows = document.querySelectorAll("#invoicesTable tbody tr.invoice-row");
+<!-- KPI SUMMARY -->
+<div class="kpi-grid">
+    <div class="kpi-card">
+        <span class="kpi-label">Total Billed</span>
+        <span class="kpi-value">KSh {{ total_billed|floatformat:2 }}</span>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Total Collected</span>
+        <span class="kpi-value is-success">KSh {{ total_collected|floatformat:2 }}</span>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Outstanding Balance</span>
+        <span class="kpi-value is-danger">KSh {{ total_outstanding|floatformat:2 }}</span>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Matching Invoices</span>
+        <span class="kpi-value is-primary">{{ total_count }}</span>
+    </div>
+</div>
 
-        // Remove duplicate select dropdown options while preserving selected value
-        function deduplicateOptions(selectElement) {
-            const currentValue = selectElement.value;
-            const values = new Set();
-            Array.from(selectElement.options).forEach(option => {
-                if (option.value === "") return;
-                if (values.has(option.value)) {
-                    option.remove();
-                } else {
-                    values.add(option.value);
-                }
-            });
-            if (currentValue) {
-                selectElement.value = currentValue;
-            }
-        }
-        deduplicateOptions(filterProperty);
-        deduplicateOptions(filterMonth);
+<!-- QUICK STATUS FILTER PILLS -->
+<div class="status-pills">
+    <a href="?status=ALL{% if selected_property_id %}&property={{ selected_property_id }}{% endif %}{% if selected_charge_type != 'ALL' %}&charge_type={{ selected_charge_type }}{% endif %}{% if billing_month_value %}&billing_month={{ billing_month_value }}{% endif %}{% if search_query %}&search={{ search_query|urlencode }}{% endif %}"
+       class="btn btn-sm {% if selected_status == 'ALL' %}btn-dark{% else %}btn-outline-secondary{% endif %}">
+        All
+    </a>
+    <a href="?status=OPEN{% if selected_property_id %}&property={{ selected_property_id }}{% endif %}{% if selected_charge_type != 'ALL' %}&charge_type={{ selected_charge_type }}{% endif %}{% if billing_month_value %}&billing_month={{ billing_month_value }}{% endif %}{% if search_query %}&search={{ search_query|urlencode }}{% endif %}"
+       class="btn btn-sm {% if selected_status == 'OPEN' %}btn-primary{% else %}btn-outline-primary{% endif %}">
+        Open / Due ({{ open_count }})
+    </a>
+    <a href="?status=PAID{% if selected_property_id %}&property={{ selected_property_id }}{% endif %}{% if selected_charge_type != 'ALL' %}&charge_type={{ selected_charge_type }}{% endif %}{% if billing_month_value %}&billing_month={{ billing_month_value }}{% endif %}{% if search_query %}&search={{ search_query|urlencode }}{% endif %}"
+       class="btn btn-sm {% if selected_status == 'PAID' %}btn-success{% else %}btn-outline-success{% endif %}">
+        Paid ({{ status_counts.PAID|default:0 }})
+    </a>
+    <a href="?status=PARTIAL_ANY{% if selected_property_id %}&property={{ selected_property_id }}{% endif %}{% if selected_charge_type != 'ALL' %}&charge_type={{ selected_charge_type }}{% endif %}{% if billing_month_value %}&billing_month={{ billing_month_value }}{% endif %}{% if search_query %}&search={{ search_query|urlencode }}{% endif %}"
+       class="btn btn-sm {% if selected_status == 'PARTIAL_ANY' %}btn-info{% else %}btn-outline-info{% endif %}">
+        Partially Paid ({{ partial_count }})
+    </a>
+    <a href="?status=UNPAID{% if selected_property_id %}&property={{ selected_property_id }}{% endif %}{% if selected_charge_type != 'ALL' %}&charge_type={{ selected_charge_type }}{% endif %}{% if billing_month_value %}&billing_month={{ billing_month_value }}{% endif %}{% if search_query %}&search={{ search_query|urlencode }}{% endif %}"
+       class="btn btn-sm {% if selected_status == 'UNPAID' %}btn-warning{% else %}btn-outline-warning{% endif %}">
+        Unpaid ({{ status_counts.UNPAID|default:0 }})
+    </a>
+    <a href="?status=OVERDUE{% if selected_property_id %}&property={{ selected_property_id }}{% endif %}{% if selected_charge_type != 'ALL' %}&charge_type={{ selected_charge_type }}{% endif %}{% if billing_month_value %}&billing_month={{ billing_month_value }}{% endif %}{% if search_query %}&search={{ search_query|urlencode }}{% endif %}"
+       class="btn btn-sm {% if selected_status == 'OVERDUE' %}btn-danger{% else %}btn-outline-danger{% endif %}">
+        Overdue ({{ status_counts.OVERDUE|default:0 }})
+    </a>
+</div>
 
-        // Filter Evaluation Logic
-        function applyFilters() {
-            const query = searchInput.value.toLowerCase().trim();
-            const selectedStatus = filterStatus.value;
-            const selectedProperty = filterProperty.value;
-            const selectedMonth = filterMonth.value;
+<!-- FILTERS -->
+<div class="filter-card">
+    <form method="get" action="{% url 'management-invoices-list' %}" class="filter-grid">
+        <div class="filter-group">
+            <label for="filterSearch">Search</label>
+            <input type="text"
+                   id="filterSearch"
+                   name="search"
+                   value="{{ search_query }}"
+                   class="form-control form-control-sm"
+                   placeholder="Invoice #, unit, tenant...">
+        </div>
 
-            let visibleCount = 0;
+        <div class="filter-group">
+            <label for="filterProperty">Property</label>
+            <select id="filterProperty" name="property" class="form-select form-select-sm">
+                <option value="">All Properties</option>
+                {% for prop in properties %}
+                    <option value="{{ prop.pk }}" {% if selected_property_id == prop.pk|stringformat:"s" %}selected{% endif %}>
+                        {{ prop.name }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
 
-            tableRows.forEach(row => {
-                const textContent = row.textContent.toLowerCase();
-                const rowStatus = row.getAttribute("data-status");
-                const rowProperty = row.getAttribute("data-property");
-                const rowMonth = row.getAttribute("data-month");
+        <div class="filter-group">
+            <label for="filterType">Charge Type</label>
+            <select id="filterType" name="charge_type" class="form-select form-select-sm">
+                <option value="ALL" {% if selected_charge_type == "ALL" %}selected{% endif %}>All Charges</option>
+                {% for code, label in charge_type_choices %}
+                    <option value="{{ code }}" {% if selected_charge_type == code %}selected{% endif %}>
+                        {{ label }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
 
-                const matchesSearch = !query || textContent.includes(query);
-                const matchesStatus = !selectedStatus || rowStatus === selectedStatus;
-                const matchesProperty = !selectedProperty || rowProperty === selectedProperty;
-                const matchesMonth = !selectedMonth || rowMonth === selectedMonth;
+        <div class="filter-group">
+            <label for="filterStatus">Status</label>
+            <select id="filterStatus" name="status" class="form-select form-select-sm">
+                <option value="ALL" {% if selected_status == "ALL" %}selected{% endif %}>All Statuses</option>
+                <option value="OPEN" {% if selected_status == "OPEN" %}selected{% endif %}>Open (Unpaid, Partial &amp; Overdue)</option>
+                {% for code, label in status_choices %}
+                    <option value="{{ code }}" {% if selected_status == code %}selected{% endif %}>
+                        {{ label }}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
 
-                if (matchesSearch && matchesStatus && matchesProperty && matchesMonth) {
-                    row.style.display = "";
-                    visibleCount++;
-                } else {
-                    row.style.display = "none";
-                }
-            });
+        <div class="filter-group">
+            <label for="filterMonth">Billing Month</label>
+            <input type="month"
+                   id="filterMonth"
+                   name="billing_month"
+                   value="{{ billing_month_value }}"
+                   class="form-control form-control-sm">
+        </div>
 
-            if (countBadge) {
-                countBadge.textContent = `${visibleCount} Total`;
-            }
-        }
+        <div class="filter-group" style="display:flex;gap:0.45rem;">
+            <button type="submit" class="btn btn-dark btn-sm flex-grow-1">Filter</button>
+            <a href="{% url 'management-invoices-list' %}" class="btn btn-outline-secondary btn-sm">Reset</a>
+        </div>
+    </form>
+</div>
 
-        // Attach Event Listeners
-        [searchInput, filterStatus, filterProperty, filterMonth].forEach(element => {
-            if (element) element.addEventListener("input", applyFilters);
-        });
+<!-- INVOICES TABLE -->
+<div class="table-card">
+    <div class="table-card-header">
+        <h2>Invoices</h2>
+        <span class="text-muted small">{{ total_count }} record{{ total_count|pluralize }}</span>
+    </div>
 
-        if (resetBtn) {
-            resetBtn.addEventListener("click", function () {
-                searchInput.value = "";
-                filterStatus.value = "";
-                filterProperty.value = "";
-                filterMonth.value = "";
-                applyFilters();
-            });
-        }
+    <div class="table-responsive">
+        <table class="table table-hover mb-0 invoices-table">
+            <thead>
+                <tr>
+                    <th>Invoice #</th>
+                    <th>Property &amp; Unit</th>
+                    <th>Tenant</th>
+                    <th>Type</th>
+                    <th>Month</th>
+                    <th>Due Date</th>
+                    <th class="num-col">Billed (KSh)</th>
+                    <th class="num-col">Paid (KSh)</th>
+                    <th class="num-col">Balance (KSh)</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for inv in invoices %}
+                <tr>
+                    <td><strong>{{ inv.invoice_number|default:inv.id }}</strong></td>
+                    <td>
+                        <div class="fw-semibold">{{ inv.lease.unit.property.name }}</div>
+                        <div class="text-muted small">Unit {{ inv.lease.unit.unit_number }}</div>
+                    </td>
+                    <td>
+                        {% if inv.lease.tenant and inv.lease.tenant.user %}
+                            {{ inv.lease.tenant.user.get_full_name|default:inv.lease.tenant.user.username }}
+                        {% else %}
+                            {{ inv.lease.tenant|default:"—" }}
+                        {% endif %}
+                    </td>
+                    <td>
+                        <span class="charge-pill {% if inv.charge_type == 'WATER' %}water{% elif inv.charge_type == 'RENT' %}rent{% endif %}">
+                            {{ inv.get_charge_type_display }}
+                        </span>
+                    </td>
+                    <td class="text-nowrap">{{ inv.billing_month|date:"M Y"|default:"—" }}</td>
+                    <td class="text-nowrap">{{ inv.due_date|date:"d M Y"|default:"—" }}</td>
+                    <td class="num-col fw-semibold">{{ inv.amount_due|floatformat:2 }}</td>
+                    <td class="num-col text-success">{{ inv.amount_paid|floatformat:2 }}</td>
+                    <td class="num-col {% if inv.balance > 0 %}text-danger fw-semibold{% endif %}">
+                        {{ inv.balance|floatformat:2 }}
+                    </td>
+                    <td>
+                        <span class="status-badge status-{{ inv.status|lower }}">
+                            {{ inv.get_status_display }}
+                        </span>
+                    </td>
+                    <td class="text-nowrap">
+                        <a href="{% url 'management-invoice-detail' inv.pk %}" class="btn btn-outline-primary btn-sm py-0 px-2">
+                            View
+                        </a>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="11" class="text-center py-4 text-muted">
+                        No invoices match your current filters.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
 
-        if (filterProperty && filterProperty.value) {
-            applyFilters();
-        }
-    });
-</script>
+    {% if page_obj.has_other_pages %}
+    <div class="pagination-bar">
+        <span class="text-muted">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+        <div class="d-flex gap-2">
+            {% if page_obj.has_previous %}
+                <a class="btn btn-outline-secondary btn-sm"
+                   href="?{% if pagination_query %}{{ pagination_query }}&{% endif %}page={{ page_obj.previous_page_number }}">
+                    Previous
+                </a>
+            {% endif %}
+            {% if page_obj.has_next %}
+                <a class="btn btn-outline-secondary btn-sm"
+                   href="?{% if pagination_query %}{{ pagination_query }}&{% endif %}page={{ page_obj.next_page_number }}">
+                    Next
+                </a>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+</div>
 {% endblock %}

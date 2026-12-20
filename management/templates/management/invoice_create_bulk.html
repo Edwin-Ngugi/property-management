@@ -36,6 +36,9 @@
         border-color: #dc3545 !important;
         box-shadow: 0 0 0 0.25rem rgba(220, 53, 69, 0.15) !important;
     }
+    .category-toggle .btn {
+        font-weight: 600;
+    }
 </style>
 
 <div class="container-fluid py-4">
@@ -52,8 +55,8 @@
                     <div class="d-flex align-items-center gap-2">
                         <i class="bi bi-lightning-charge-fill text-primary fs-4"></i>
                         <div>
-                            <h5 class="card-title mb-0 font-weight-bold text-dark">Batch Monthly Rent Billing</h5>
-                            <p class="text-muted small mb-0">Generate monthly invoices for all active leases in a property at once.</p>
+                            <h5 class="card-title mb-0 fw-bold text-dark">Batch Billing Generator</h5>
+                            <p class="text-muted small mb-0">Generate monthly rent or utility invoices for active leases in a property at once.</p>
                         </div>
                     </div>
                 </div>
@@ -65,20 +68,74 @@
                         </div>
                     {% endif %}
 
+                    {% with current_category=form.invoice_category.value|default:request.GET.category|default:"RENT" %}
                     <form method="post" id="bulkInvoiceForm" novalidate>
                         {% csrf_token %}
 
+                        <!-- Invoice Category: Rent vs Utility -->
+                        <div class="mb-4">
+                            <label class="form-label fw-semibold d-block">
+                                Invoice Category <span class="text-danger">*</span>
+                            </label>
+                            <div class="btn-group w-100 category-toggle" role="group" aria-label="Invoice category">
+                                <input type="radio" class="btn-check" name="invoice_category" id="bulkCatRent" value="RENT"
+                                       {% if current_category != "UTILITY" %}checked{% endif %}>
+                                <label class="btn btn-outline-primary" for="bulkCatRent">
+                                    <i class="bi bi-house-door me-1"></i> Rent Invoices
+                                </label>
+
+                                <input type="radio" class="btn-check" name="invoice_category" id="bulkCatUtility" value="UTILITY"
+                                       {% if current_category == "UTILITY" %}checked{% endif %}>
+                                <label class="btn btn-outline-teal" for="bulkCatUtility" style="--bs-btn-color:#0f766e;--bs-btn-border-color:#0f766e;--bs-btn-hover-bg:#0f766e;--bs-btn-hover-border-color:#0f766e;--bs-btn-active-bg:#0f766e;--bs-btn-active-border-color:#0f766e;">
+                                    <i class="bi bi-droplet me-1"></i> Utility Invoices
+                                </label>
+                            </div>
+                        </div>
+
                         <div class="mb-3">
-                            <label for="{{ form.property.id_for_label }}" class="form-label font-weight-semibold">
+                            <label for="{{ form.property.id_for_label }}" class="form-label fw-semibold">
                                 Select Property <span class="text-danger">*</span>
                             </label>
                             {{ form.property }}
                             <div class="form-text text-muted small mt-1">Invoices will be created for every active tenant in this property.</div>
                         </div>
 
+                        <!-- Utility-specific options -->
+                        <div id="bulkUtilityFields" class="border rounded-3 bg-light p-3 mb-3" style="display: none;">
+                            <div class="row g-3">
+                                <div class="col-md-6">
+                                    <label for="id_charge_type" class="form-label fw-semibold">Utility Type</label>
+                                    {% if form.charge_type %}
+                                        {{ form.charge_type }}
+                                    {% else %}
+                                        <select name="charge_type" id="id_charge_type" class="form-select">
+                                            <option value="WATER" {% if request.GET.charge_type == "WATER" or not request.GET.charge_type %}selected{% endif %}>Water</option>
+                                            <option value="ELECTRICITY" {% if request.GET.charge_type == "ELECTRICITY" %}selected{% endif %}>Electricity</option>
+                                            <option value="GARBAGE" {% if request.GET.charge_type == "GARBAGE" %}selected{% endif %}>Garbage</option>
+                                            <option value="INTERNET" {% if request.GET.charge_type == "INTERNET" %}selected{% endif %}>Internet</option>
+                                            <option value="UTILITY" {% if request.GET.charge_type == "UTILITY" %}selected{% endif %}>Other Utility</option>
+                                        </select>
+                                    {% endif %}
+                                </div>
+                                <div class="col-md-6">
+                                    <label for="id_flat_amount" class="form-label fw-semibold">Flat Rate / Amount (KSh)</label>
+                                    {% if form.flat_amount %}
+                                        {{ form.flat_amount }}
+                                    {% else %}
+                                        <input type="number" step="0.01" min="0" name="flat_amount" id="id_flat_amount"
+                                               value="{{ request.GET.flat_amount|default:'' }}"
+                                               class="form-control" placeholder="Optional if using meter readings">
+                                    {% endif %}
+                                </div>
+                            </div>
+                            <div class="form-text text-muted small mt-2">
+                                For metered water properties, you can also review readings on the <a href="{% url 'management-utilities' %}">Utilities</a> page.
+                            </div>
+                        </div>
+
                         <div class="row g-3 mb-4">
                             <div class="col-md-6">
-                                <label for="{{ form.billing_date.id_for_label }}" class="form-label font-weight-semibold">
+                                <label for="{{ form.billing_date.id_for_label }}" class="form-label fw-semibold">
                                     Billing Cycle Date <span class="text-danger">*</span>
                                 </label>
                                 {{ form.billing_date }}
@@ -87,7 +144,7 @@
                                 {% endif %}
                             </div>
                             <div class="col-md-6">
-                                <label for="{{ form.due_date.id_for_label }}" class="form-label font-weight-semibold">
+                                <label for="{{ form.due_date.id_for_label }}" class="form-label fw-semibold">
                                     Due Date <span class="text-danger">*</span>
                                 </label>
                                 {{ form.due_date }}
@@ -99,7 +156,7 @@
 
                         <div class="alert alert-info border-0 bg-light p-3 rounded mb-4">
                             <i class="bi bi-info-circle me-1 text-info"></i>
-                            <strong>Duplicate Prevention:</strong> The system automatically skips any lease that already has an invoice created for the specified billing cycle date.
+                            <strong>Duplicate Prevention:</strong> The system automatically skips any lease that already has a matching invoice for the selected category and billing cycle date.
                         </div>
 
                         <div class="d-flex justify-content-end gap-2 pt-2 border-top">
@@ -109,6 +166,7 @@
                             </button>
                         </div>
                     </form>
+                    {% endwith %}
                 </div>
             </div>
         </div>
@@ -120,15 +178,28 @@
     document.addEventListener("DOMContentLoaded", function () {
         const form = document.getElementById("bulkInvoiceForm");
         const selectInputs = form.querySelectorAll("select");
-        const textInputs = form.querySelectorAll("input[type='text'], input[type='date']");
+        const textInputs = form.querySelectorAll("input[type='text'], input[type='date'], input[type='number']");
 
-        // Apply Bootstrap styling classes directly to Django rendered form elements
         selectInputs.forEach(select => select.classList.add("form-select"));
         textInputs.forEach(input => input.classList.add("form-control"));
 
         const billingDateInput = document.getElementById("{{ form.billing_date.id_for_label }}");
         const dueDateInput = document.getElementById("{{ form.due_date.id_for_label }}");
         const submitBtn = document.getElementById("submitBulkBtn");
+        const utilityFields = document.getElementById("bulkUtilityFields");
+        const categoryRadios = form.querySelectorAll("input[name='invoice_category']");
+
+        function syncBulkCategoryUI() {
+            const selected = form.querySelector("input[name='invoice_category']:checked");
+            const isUtility = selected && selected.value === "UTILITY";
+            utilityFields.style.display = isUtility ? "block" : "none";
+            submitBtn.innerHTML = isUtility
+                ? `<i class="bi bi-droplet me-1"></i> Generate Utility Invoices`
+                : `<i class="bi bi-play-circle me-1"></i> Start Bulk Billing`;
+        }
+
+        categoryRadios.forEach(radio => radio.addEventListener("change", syncBulkCategoryUI));
+        syncBulkCategoryUI();
 
         if (billingDateInput && dueDateInput) {
             billingDateInput.addEventListener("change", function () {
