@@ -432,10 +432,6 @@
             </a>
 
             <div class="nav-section-title">ANALYTICS &amp; REPORTS</div>
-            <a href="{% url 'property-analysis-list' %}"
-               class="management-nav-item {% if active_nav == 'analysis' or 'analysis' in request.path %}active{% endif %}">
-                <span>📈</span> Property Analysis
-            </a>
 
             {% with is_reports_active=False %}
                 {% if active_nav == 'reports' or '/reports/' in request.path %}
