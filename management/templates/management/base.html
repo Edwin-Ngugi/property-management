@@ -54,24 +54,32 @@
         /* Sidebar brand logo */
         .management-logo {
             display: flex;
-            align-items: center;
-            gap: 0.65rem;
-            padding: 0.75rem 0.5rem;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 0.35rem;
+            padding: 0.85rem 0.9rem 0.65rem;
         }
 
         .management-logo-img {
             display: block;
-            width: auto;
-            max-width: 100%;
-            height: 44px;
+            width: 100%;
+            max-width: 195px;
+            height: auto;
+            max-height: 76px;
             object-fit: contain;
+            background: #ffffff;
+            padding: 0.45rem 0.6rem;
+            border-radius: 10px;
         }
 
         .management-logo-subtitle {
             display: block;
-            font-size: 0.75rem;
+            font-size: 0.72rem;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
             opacity: 0.75;
             line-height: 1.2;
+            padding-left: 0.15rem;
         }
 
         /* Main area must have min-width: 0 so flex children can shrink */
@@ -381,9 +389,7 @@
             <img src="{% static 'management/img/makazipro-logo.png' %}"
                  alt="MakaziPro"
                  class="management-logo-img">
-            <div>
-                <span class="management-logo-subtitle">Management Portal</span>
-            </div>
+            <span class="management-logo-subtitle">Management Portal</span>
         </div>
 
         <nav class="management-navigation" id="managementSidebarNav">
